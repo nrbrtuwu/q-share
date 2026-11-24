@@ -29,6 +29,7 @@ Settings: `%APPDATA%\com.qshare.app\config.toml`. Share records from the spike:
 
 ## Public proxy
 
+Optional, for whoever runs the public proxy. q-share works without it.
 `deploy/` holds the public-side proxy config. It serves only `/api/public/dl/` and short
 page links `/c/{hash}`, and returns 404 for everything else.
 

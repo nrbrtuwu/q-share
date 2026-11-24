@@ -204,7 +204,9 @@ async fn build(
     tokio::fs::write(&page_file, page.render()).await?;
     let page_share = server.create_share(&mapping.to_server(&page_file)?, opts.expiry).await?;
     created.push(page_share.clone());
-    let page_url_long = server.public_url(&page_share, PAGE_NAME);
+    // No file name after the hash: File Browser ignores it for file shares, and
+    // the page link is the one people see. The video keeps its name (.mp4).
+    let page_url_long = server.public_url(&page_share, "");
     let page_url = match &opts.short_link_base {
         Some(base) => short_page_url(base, &page_share.hash),
         None => page_url_long.clone(),

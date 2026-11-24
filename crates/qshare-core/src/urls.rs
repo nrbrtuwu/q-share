@@ -93,13 +93,13 @@ pub fn encode_path(server_path: &str) -> String {
 /// `{public}/api/public/dl/{hash}/{name}?inline=true`.
 /// File Browser ignores the name for file shares; it keeps clip names out of
 /// links and gives browsers a sensible extension.
+/// An empty `file_name` gives the shortest form, `/api/public/dl/{hash}`.
 pub fn public_file_url(public: &BaseUrl, hash: &str, file_name: &str, inline: bool) -> String {
-    let mut s = format!(
-        "{}/api/public/dl/{}/{}",
-        public.as_str(),
-        utf8_percent_encode(hash, SEGMENT),
-        utf8_percent_encode(file_name, SEGMENT)
-    );
+    let mut s = format!("{}/api/public/dl/{}", public.as_str(), utf8_percent_encode(hash, SEGMENT));
+    if !file_name.is_empty() {
+        s.push('/');
+        s.push_str(&utf8_percent_encode(file_name, SEGMENT).to_string());
+    }
     if inline {
         s.push_str("?inline=true");
     }
@@ -160,6 +160,10 @@ mod tests {
         assert_eq!(
             public_file_url(&public, "Ab-_12cd", "index.html", true),
             "https://fb.example.com/api/public/dl/Ab-_12cd/index.html?inline=true"
+        );
+        assert_eq!(
+            public_file_url(&public, "uh4SfNAS", "", true),
+            "https://fb.example.com/api/public/dl/uh4SfNAS?inline=true"
         );
         let with_base = BaseUrl::parse("https://example.com/files").unwrap();
         assert_eq!(
