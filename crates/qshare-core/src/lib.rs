@@ -7,6 +7,7 @@ pub mod db;
 pub mod error;
 pub mod mapping;
 pub mod media;
+pub mod range;
 pub mod scan;
 pub mod secrets;
 pub mod server;

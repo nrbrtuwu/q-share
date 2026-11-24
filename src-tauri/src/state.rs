@@ -23,6 +23,8 @@ pub struct AppState {
     pub folder_errors: Mutex<Vec<Option<String>>>,
     /// Problems found at startup (settings, tools), shown in the status bar.
     pub startup_errors: Vec<String>,
+    /// The clip the player is reading, with its block cache.
+    pub stream: Mutex<Option<std::sync::Arc<crate::stream::ClipStream>>>,
 }
 
 impl AppState {
@@ -58,6 +60,7 @@ impl AppState {
                 rescan_tx,
                 folder_errors: Mutex::new(vec![None; n]),
                 startup_errors,
+                stream: Mutex::new(None),
             },
             rescan_rx,
         ))

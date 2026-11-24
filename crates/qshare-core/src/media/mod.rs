@@ -1,6 +1,7 @@
 //! ffprobe for table metadata, ffmpeg for table thumbnails.
 //! Clips are shared as they are; nothing here touches the original files.
 
+pub mod keyframes;
 pub mod probe;
 pub mod thumb;
 pub mod tools;

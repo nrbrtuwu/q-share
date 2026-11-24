@@ -308,6 +308,11 @@ content.addEventListener("mousedown", (e) => {
   if (e.target === content || e.target === grid) select(null, false);
 });
 
+grid.addEventListener("dblclick", (e) => {
+  const tile = e.target.closest(".tile");
+  if (tile) openPlayer(Number(tile.dataset.id));
+});
+
 content.addEventListener("contextmenu", (e) => {
   e.preventDefault();
   const tile = e.target.closest(".tile");
@@ -321,6 +326,8 @@ function clipMenu(id, x, y) {
   if (!rows.get(id)) return;
   openMenu(
     [
+      { label: "Play", icon: ICONS.video, key: "Enter", bold: true, run: () => openPlayer(id) },
+      "-",
       { label: "Open file location", icon: ICONS.openFolder, run: () => invoke("reveal", { id }).catch(showError) },
       { label: "Copy as path", icon: ICONS.copy, key: "Ctrl+Shift+C", run: () => copyPath(id) },
       "-",
@@ -402,10 +409,12 @@ function showError(e) {
 // ---------- rail and pages ----------
 
 function showPage(p) {
+  if (page === "player" && p !== "player") stopPlayer();
   page = p;
   $("page-clips").hidden = p !== "clips";
+  $("page-player").hidden = p !== "player";
   $("page-settings").hidden = p !== "settings";
-  $("nav-clips").classList.toggle("sel", p === "clips");
+  $("nav-clips").classList.toggle("sel", p === "clips" || p === "player");
   $("nav-settings").classList.toggle("sel", p === "settings");
   closeMenu();
   if (p === "clips") { layout(); content.focus({ preventScroll: true }); renderNote(); }
@@ -515,11 +524,260 @@ form.addEventListener("submit", (e) => {
   });
 });
 
+// ---------- player ----------
+
+const video = $("video");
+const seekEl = $("pl-seek");
+const volEl = $("pl-vol");
+let playingId = null;
+let seeking = false;
+let keyframes = null; // seconds, ascending; null when unknown (e.g. MKV)
+
+// Nearest keyframe to t within maxDist seconds, or null. Seeking to a keyframe
+// shows a frame without decoding a whole group of pictures first.
+function snapToKeyframe(t, maxDist) {
+  if (!keyframes || !keyframes.length) return null;
+  let lo = 0, hi = keyframes.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (keyframes[mid] <= t) lo = mid; else hi = mid - 1;
+  }
+  let best = keyframes[lo];
+  if (lo + 1 < keyframes.length && Math.abs(keyframes[lo + 1] - t) < Math.abs(best - t)) best = keyframes[lo + 1];
+  return Math.abs(best - t) <= maxDist ? best + 0.001 : null;
+}
+
+function fmtClock(s) {
+  if (!isFinite(s) || s < 0) s = 0;
+  const t = Math.floor(s);
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), sec = t % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}` : `${m}:${String(sec).padStart(2, "0")}`;
+}
+
+function setFill(el, frac) {
+  el.style.setProperty("--p", `${Math.max(0, Math.min(1, frac)) * 100}%`);
+}
+
+function openPlayer(id) {
+  const r = rows.get(id);
+  if (!r) return;
+  playingId = id;
+  selectedId = id;
+  showPage("player");
+  $("pl-title").textContent = r.name;
+  $("pl-error").hidden = true;
+  video.hidden = false;
+  seekEl.max = r.duration || 0;
+  seekEl.value = 0;
+  setFill(seekEl, 0);
+  $("pl-time").textContent = `0:00 / ${fmtClock(r.duration)}`;
+  keyframes = null;
+  invoke("keyframes", { id }).then((k) => { if (playingId === id) keyframes = k; }).catch(() => {});
+  video.src = `http://clip.localhost/${id}?v=${r.mtime}`;
+  video.play().catch(() => {});
+  video.focus({ preventScroll: true });
+}
+
+function stopPlayer() {
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  playingId = null;
+  if (document.body.classList.contains("fullscreen")) setFullscreen(false);
+}
+
+function closePlayer() {
+  showPage("clips");
+  select(selectedId, true);
+}
+
+function playerError(reason) {
+  const r = rows.get(playingId);
+  if (!r) return;
+  const audio = r.audio_codecs ? [...new Set(r.audio_codecs.split(","))].map(codecName).join(", ") : "none";
+  const el = $("pl-error");
+  el.textContent =
+    `Error: Can't play this clip. ${reason} ` +
+    `Video codec: ${codecName(r.video_codec) || "unknown"}. Audio: ${audio}. File type: ${extOf(r.name) || "unknown"}.`;
+  el.hidden = false;
+  video.hidden = true;
+}
+
+const MEDIA_ERRORS = {
+  1: "Loading was stopped.",
+  2: "Reading the file failed.",
+  3: "Windows could not decode it.",
+  4: "This format or codec is not supported on this PC.",
+};
+
+video.addEventListener("error", () => {
+  if (!playingId || !video.getAttribute("src")) return;
+  const e = video.error;
+  playerError(`${MEDIA_ERRORS[e?.code] || ""}${e?.message ? ` (${e.message})` : ""}`);
+});
+
+video.addEventListener("loadeddata", () => {
+  // Audio plays but no picture: the PC has no decoder for this video codec.
+  if (video.videoWidth === 0 && rows.get(playingId)?.video_codec) {
+    playerError("No video decoder for this codec is installed (HEVC needs the HEVC Video Extensions from the Microsoft Store).");
+  }
+});
+
+video.addEventListener("loadedmetadata", () => {
+  if (isFinite(video.duration)) seekEl.max = video.duration;
+});
+
+function syncTime() {
+  const d = isFinite(video.duration) ? video.duration : Number(seekEl.max) || 0;
+  if (!seeking) {
+    seekEl.value = video.currentTime;
+    setFill(seekEl, d ? video.currentTime / d : 0);
+  }
+  $("pl-time").textContent = `${fmtClock(video.currentTime)} / ${fmtClock(d)}`;
+}
+
+let rafTime = 0;
+function tick() {
+  syncTime();
+  if (!video.paused) rafTime = requestAnimationFrame(tick);
+}
+video.addEventListener("play", () => { $("pl-play").classList.add("playing"); cancelAnimationFrame(rafTime); tick(); });
+video.addEventListener("pause", () => { $("pl-play").classList.remove("playing"); syncTime(); });
+video.addEventListener("seeked", syncTime);
+video.addEventListener("timeupdate", () => { if (video.paused) syncTime(); });
+
+function togglePlay() {
+  if (video.paused) video.play().catch(() => {});
+  else video.pause();
+}
+
+// Repeated key presses add up from the pending target, not the old frame.
+let pendingTarget = null;
+video.addEventListener("seeked", () => { pendingTarget = null; });
+
+function seekBy(seconds, exact) {
+  const d = isFinite(video.duration) ? video.duration : Infinity;
+  const from = pendingTarget ?? video.currentTime;
+  const target = Math.max(0, Math.min(d, from + seconds));
+  // Land on a keyframe within 1 s of the target, so the jump shows at once.
+  const t = exact ? target : snapToKeyframe(target, 1) ?? target;
+  pendingTarget = t;
+  video.currentTime = t;
+  syncTime();
+}
+
+function stepFrame(dir) {
+  video.pause();
+  const fps = rows.get(playingId)?.fps || 60;
+  seekBy(dir / fps, true);
+}
+
+seekEl.addEventListener("pointerdown", () => { seeking = true; });
+seekEl.addEventListener("input", () => {
+  const d = Number(seekEl.max) || 0;
+  const v = Number(seekEl.value);
+  setFill(seekEl, d ? v / d : 0);
+  // While dragging, show the nearest keyframe; the exact spot comes on release.
+  video.currentTime = snapToKeyframe(v, Infinity) ?? v;
+  $("pl-time").textContent = `${fmtClock(v)} / ${fmtClock(d)}`;
+});
+seekEl.addEventListener("change", () => {
+  seeking = false;
+  video.currentTime = Number(seekEl.value);
+});
+seekEl.addEventListener("pointerup", () => { seeking = false; });
+
+// Volume, remembered between runs.
+function loadVolume() {
+  try {
+    const v = JSON.parse(localStorage.getItem("q-share.volume") || "null");
+    if (v) { video.volume = v.volume; video.muted = v.muted; }
+  } catch { /* storage unavailable */ }
+  syncVolume();
+}
+function syncVolume() {
+  volEl.value = video.muted ? 0 : video.volume;
+  setFill(volEl, video.muted ? 0 : video.volume);
+  $("pl-mute").classList.toggle("muted", video.muted || video.volume === 0);
+}
+video.addEventListener("volumechange", () => {
+  syncVolume();
+  try { localStorage.setItem("q-share.volume", JSON.stringify({ volume: video.volume, muted: video.muted })); } catch { /* ignore */ }
+});
+volEl.addEventListener("input", () => {
+  video.volume = Number(volEl.value);
+  video.muted = video.volume === 0;
+});
+function toggleMute() {
+  if (video.muted && video.volume === 0) video.volume = 0.5;
+  video.muted = !video.muted;
+}
+
+// Full screen uses the real window, with the rail and title hidden.
+async function setFullscreen(on) {
+  document.body.classList.toggle("fullscreen", on);
+  document.body.classList.remove("idle");
+  try { if (tauri) await tauri.window.getCurrentWindow().setFullscreen(on); } catch (e) { showError(e); }
+}
+function toggleFullscreen() {
+  setFullscreen(!document.body.classList.contains("fullscreen"));
+}
+
+let idleTimer = 0;
+document.addEventListener("mousemove", () => {
+  if (!document.body.classList.contains("fullscreen")) return;
+  document.body.classList.remove("idle");
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { if (!video.paused) document.body.classList.add("idle"); }, 2500);
+});
+
+$("pl-play").addEventListener("click", togglePlay);
+$("pl-mute").addEventListener("click", toggleMute);
+$("pl-full").addEventListener("click", toggleFullscreen);
+$("pl-back").addEventListener("click", closePlayer);
+video.addEventListener("click", togglePlay);
+video.addEventListener("dblclick", toggleFullscreen);
+loadVolume();
+
+function nextClip(delta) {
+  const i = view.indexOf(playingId);
+  const n = i + delta;
+  if (i >= 0 && n >= 0 && n < view.length) openPlayer(view[n]);
+}
+
+function onPlayerKey(e) {
+  const k = e.key;
+  if (document.activeElement && document.activeElement.tagName === "INPUT" && document.activeElement.type === "text") return;
+  const keys = {
+    " ": togglePlay,
+    ArrowLeft: () => seekBy(-5),
+    ArrowRight: () => seekBy(5),
+    ",": () => stepFrame(-1),
+    ".": () => stepFrame(1),
+    ArrowUp: () => nextClip(-1),
+    ArrowDown: () => nextClip(1),
+    f: toggleFullscreen,
+    F: toggleFullscreen,
+    F11: toggleFullscreen,
+    m: toggleMute,
+    M: toggleMute,
+    Home: () => { video.currentTime = 0; },
+    End: () => { video.currentTime = Math.max(0, (video.duration || 0) - 0.1); },
+    Escape: () => (document.body.classList.contains("fullscreen") ? setFullscreen(false) : closePlayer()),
+  };
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if (k in keys) {
+    e.preventDefault();
+    keys[k]();
+  }
+}
+
 // ---------- keyboard ----------
 
 function onMainKey(e) {
   const k = e.key;
   if (e.ctrlKey && !e.shiftKey && k.toLowerCase() === "f") { e.preventDefault(); openSearch(); return; }
+  if (page === "player") { onPlayerKey(e); return; }
   if (page !== "clips") return;
   const inSearch = document.activeElement === searchEl;
   if (k === "F5") { e.preventDefault(); refresh(); return; }
@@ -541,6 +799,7 @@ function onMainKey(e) {
   const pageStep = cols * Math.max(1, Math.floor(content.clientHeight / TILE_H));
   const moves = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols, PageDown: pageStep, PageUp: -pageStep };
   if (k in moves) { e.preventDefault(); move(moves[k]); return; }
+  if (k === "Enter" && selectedId != null) { e.preventDefault(); openPlayer(selectedId); return; }
   if (k === "Home" || k === "End") { e.preventDefault(); if (view.length) select(view[k === "Home" ? 0 : view.length - 1], true); return; }
   if (k === "Escape" && !$("searchbar").hidden) closeSearch();
 }

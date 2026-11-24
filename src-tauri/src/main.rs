@@ -7,6 +7,7 @@ mod prober;
 mod protocol;
 mod settings;
 mod state;
+mod stream;
 
 use tauri::Manager;
 
@@ -18,6 +19,7 @@ fn main() {
                 .build(),
         )
         .register_asynchronous_uri_scheme_protocol("thumb", protocol::thumb)
+        .register_asynchronous_uri_scheme_protocol("clip", protocol::clip)
         .setup(|app| {
             let (state, rescan_rx) = state::AppState::init()?;
             app.manage(state);
@@ -30,6 +32,7 @@ fn main() {
             commands::set_visible,
             commands::rescan,
             commands::reveal,
+            commands::keyframes,
             commands::clip_properties,
             commands::open_properties,
             settings::get_settings,

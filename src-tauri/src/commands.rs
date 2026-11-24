@@ -64,6 +64,16 @@ fn get_row(app: &AppHandle, id: i64) -> Result<ClipRow, String> {
         .ok_or_else(|| "This clip is no longer in the folder.".to_string())
 }
 
+/// Keyframe times (seconds) for fast seeking; None for files without an MP4 index.
+#[tauri::command]
+pub async fn keyframes(app: AppHandle, id: i64) -> Result<Option<Vec<f64>>, String> {
+    let row = get_row(&app, id)?;
+    let path = std::path::PathBuf::from(row.path);
+    tokio::task::spawn_blocking(move || qshare_core::media::keyframes::mp4_keyframes(&path))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Open File Explorer with the clip selected.
 #[tauri::command]
 pub fn reveal(app: AppHandle, id: i64) -> Result<(), String> {
