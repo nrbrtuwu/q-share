@@ -15,8 +15,13 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "5"
 keyring = { version = "3", features = ["windows-native"] }
+notify = "6"
+rusqlite = { version = "0.32", features = ["bundled"] }
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+tauri-plugin-window-state = "2"
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
 percent-encoding = "2"
-rand = "0.8"
 reqwest = { version = "0.12", features = ["json"] }
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::server::Expiry;
-use crate::{Error, Result, APP_ID, DEFAULT_ASSET_DIR};
+use crate::{Error, Result, APP_ID};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -25,17 +25,16 @@ pub struct FileBrowserSettings {
     pub lan_url: String,
     /// Public HTTPS URL that Discord fetches, e.g. https://fb.example.com
     pub public_url: String,
-    /// Optional short page links, e.g. https://fb.example.com/c. Needs the proxy
-    /// rewrite from deploy/. Empty = use the long File Browser link.
-    pub short_link_base: String,
     pub username: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FolderMode {
+    /// File Browser sees the folder; share the file where it is.
     #[default]
     Direct,
+    /// File Browser does not see the folder; upload first (later step).
     Upload,
 }
 
@@ -48,27 +47,6 @@ pub struct ClipFolder {
     pub server_path: String,
     /// Upload mode: target folder in File Browser.
     pub upload_target: String,
-    /// Asset folder name inside the clip root (direct mode).
-    pub asset_dir: String,
-}
-
-impl ClipFolder {
-    pub fn asset_dir_name(&self) -> &str {
-        if self.asset_dir.trim().is_empty() {
-            DEFAULT_ASSET_DIR
-        } else {
-            self.asset_dir.trim()
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum DiscordCopy {
-    #[default]
-    Auto,
-    Ask,
-    Off,
 }
 
 /// What "copy link" puts on the clipboard.
@@ -88,22 +66,11 @@ pub struct ShareSettings {
     /// 1, 7, 30, or 0 for no expiry.
     pub expiry_days: u32,
     pub link_format: LinkFormat,
-    pub discord_copy: DiscordCopy,
-    /// "auto" or an ffmpeg encoder name.
-    pub encoder: String,
-    /// Encoder found by the last auto-detection, reused until settings change.
-    pub detected_encoder: String,
 }
 
 impl Default for ShareSettings {
     fn default() -> Self {
-        ShareSettings {
-            expiry_days: 7,
-            link_format: LinkFormat::Masked,
-            discord_copy: DiscordCopy::Auto,
-            encoder: "auto".into(),
-            detected_encoder: String::new(),
-        }
+        ShareSettings { expiry_days: 7, link_format: LinkFormat::Masked }
     }
 }
 
@@ -153,6 +120,7 @@ pub fn default_path() -> Result<PathBuf> {
 }
 
 impl Settings {
+    /// Unknown keys from older versions are ignored.
     pub fn load(path: &Path) -> Result<Self> {
         match std::fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text)
@@ -191,10 +159,20 @@ mod tests {
         let back: Settings = toml::from_str(&text).unwrap();
         assert_eq!(back, s);
         assert_eq!(back.share.expiry(), Expiry::Days(7));
-        assert_eq!(back.folders[0].asset_dir_name(), "clipshare");
+        assert_eq!(back.share.link_format, LinkFormat::Masked);
 
         let partial: Settings = toml::from_str("[share]\nexpiry_days = 0\n").unwrap();
         assert_eq!(partial.share.expiry(), Expiry::Never);
         assert!(partial.ui.thumbnails);
+    }
+
+    #[test]
+    fn ignores_keys_from_older_versions() {
+        let old = "[filebrowser]\nlan_url = \"http://x\"\nshort_link_base = \"\"\n\
+                   [[folders]]\nwindows_path = 'Y:\\C'\nasset_dir = \"\"\n\
+                   [share]\ndiscord_copy = \"auto\"\nencoder = \"auto\"\n";
+        let s: Settings = toml::from_str(old).unwrap();
+        assert_eq!(s.filebrowser.lan_url, "http://x");
+        assert_eq!(s.folders.len(), 1);
     }
 }

@@ -3,15 +3,25 @@
 Windows app (x64 and ARM64) that lists game clips, plays them, and turns any clip into a
 Discord link with an inline video player. Files stay on your File Browser server.
 
-Status: **step 1, spike**. No UI yet.
+Status: **step 2**: scanner, cache and clip table.
+
+## How sharing works
+
+Select a clip, share it, and the link is copied. Sharing creates one public File Browser
+share of the original file, with no copies, pages or extra folders. Discord embeds the
+video link directly. Sharing the same clip again returns the existing link while it is
+still valid. By default the link is copied as a Discord masked link,
+`[Game · date](url)`.
 
 ## Layout
 
 - `crates/qshare-core`: all logic: settings, path mapping, File Browser client (behind the
-  `FileServer` trait), ffprobe/ffmpeg, embed page, direct-mode sharing.
-- `tools/spike`: command-line spike that shares one clip and checks the result.
+  `FileServer` trait), scanner, SQLite cache, folder watcher, ffprobe and thumbnails, sharing.
+- `tools/spike`: command-line checks for the File Browser side.
 
 ## Spike
+
+Run it in your own terminal.
 
 ```powershell
 cargo build -p qshare-spike
@@ -19,28 +29,16 @@ cargo build -p qshare-spike
 .\target\debug\spike.exe login          # password goes to Windows Credential Manager
 .\target\debug\spike.exe check          # version + permissions
 .\target\debug\spike.exe detect         # finds the File Browser path of the folder
-.\target\debug\spike.exe share newest   # prints the page link for Discord
-.\target\debug\spike.exe verify <page link>
-.\target\debug\spike.exe revoke <id>
+.\target\debug\spike.exe share newest   # shares the newest clip, prints the link
+.\target\debug\spike.exe verify <link>
+.\target\debug\spike.exe unshare <hash>
 ```
 
-Settings: `%APPDATA%\com.qshare.app\config.toml`. Share records from the spike:
-`%LOCALAPPDATA%\com.qshare.app\spike\`.
-
-## Public proxy
-
-Optional, for whoever runs the public proxy. q-share works without it.
-`deploy/` holds the public-side proxy config. It serves only `/api/public/dl/` and short
-page links `/c/{hash}`, and returns 404 for everything else.
-
-- `nginx-proxy-manager-advanced.conf`: paste into the proxy host's Advanced tab in NPM.
-- `nginx-server.conf`: the same rules as a plain nginx server block.
-
-Turn on short links with `spike setup --short https://YOUR-HOST/c`.
+Settings: `%APPDATA%\com.qshare.app\config.toml`.
 
 ## Requirements
 
 - File Browser 2.63.23 (the final release of filebrowser/filebrowser).
-- ffmpeg and ffprobe on PATH, or their paths in settings.
-- A public HTTPS URL that serves `/api/public/dl/` (Discord fetches from there). Keep the
-  login page and the rest of `/api` private (LAN, VPN or Tailscale).
+- ffmpeg and ffprobe on PATH, or their paths in settings. They are used for table metadata
+  and thumbnails only.
+- A public HTTPS URL that serves File Browser's `/api/public/dl/`. Discord fetches from there.

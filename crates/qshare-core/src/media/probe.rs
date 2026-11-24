@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 
-use super::{mp4, no_window};
+use super::no_window;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -24,46 +24,6 @@ pub struct ProbeInfo {
     pub bit_rate: Option<u64>,
     pub audio_codecs: Vec<String>,
     pub size: u64,
-    pub moov: mp4::MoovPosition,
-}
-
-impl ProbeInfo {
-    pub fn container(&self) -> Container {
-        Container::from(&self.format_name, &self.extension)
-    }
-
-    pub fn first_audio(&self) -> Option<&str> {
-        self.audio_codecs.first().map(|s| s.as_str())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Container {
-    Mp4,
-    Mov,
-    WebM,
-    Other,
-}
-
-impl Container {
-    pub fn from(format_name: &str, ext: &str) -> Self {
-        let ext = ext.to_ascii_lowercase();
-        if format_name.contains("mp4") || format_name.contains("mov") {
-            match ext.as_str() {
-                "mov" => Container::Mov,
-                "mp4" | "m4v" => Container::Mp4,
-                _ => Container::Other,
-            }
-        } else if format_name.contains("webm") || format_name.contains("matroska") {
-            if ext == "webm" {
-                Container::WebM
-            } else {
-                Container::Other
-            }
-        } else {
-            Container::Other
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -119,13 +79,7 @@ pub async fn probe(ffprobe: &Path, file: &Path) -> Result<ProbeInfo> {
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    let mut info = parse(&out.stdout, &ext)?;
-    let path = file.to_path_buf();
-    info.moov = tokio::task::spawn_blocking(move || mp4::moov_position(&path))
-        .await
-        .map_err(|e| Error::other(e.to_string()))?
-        .unwrap_or(mp4::MoovPosition::Unknown);
-    Ok(info)
+    parse(&out.stdout, &ext)
 }
 
 /// Parse ffprobe JSON. Split out for tests.
@@ -168,7 +122,6 @@ pub fn parse(json: &[u8], extension: &str) -> Result<ProbeInfo> {
         bit_rate: format.bit_rate.and_then(|b| b.parse().ok()),
         audio_codecs,
         size: format.size.and_then(|s| s.parse().ok()).unwrap_or(0),
-        moov: mp4::MoovPosition::Unknown,
     })
 }
 
@@ -215,7 +168,7 @@ mod tests {
         assert_eq!(p.audio_codecs, vec!["aac", "aac"]);
         assert_eq!(p.size, 169_468_464);
         assert!((p.duration - 58.15).abs() < 1e-9);
-        assert_eq!(p.container(), Container::Mp4);
+        assert_eq!(p.format_name, "mov,mp4,m4a,3gp,3g2,mj2");
     }
 
     #[test]
@@ -227,14 +180,5 @@ mod tests {
         let p = parse(json.as_bytes(), "mov").unwrap();
         assert_eq!(p.video_codec.as_deref(), Some("h264"));
         assert_eq!((p.width, p.height), (1080, 1920));
-        assert_eq!(p.container(), Container::Mov);
-    }
-
-    #[test]
-    fn classifies_containers() {
-        assert_eq!(Container::from("matroska,webm", "mkv"), Container::Other);
-        assert_eq!(Container::from("matroska,webm", "webm"), Container::WebM);
-        assert_eq!(Container::from("mov,mp4,m4a,3gp,3g2,mj2", "mp4"), Container::Mp4);
-        assert_eq!(Container::from("avi", "avi"), Container::Other);
     }
 }

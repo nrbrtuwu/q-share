@@ -106,19 +106,6 @@ pub fn public_file_url(public: &BaseUrl, hash: &str, file_name: &str, inline: bo
     s
 }
 
-/// Short page link via a proxy rewrite: `{short_base}/{hash}`, e.g.
-/// `https://fb.example.com/c/Ab-_12cd`. The proxy maps it to
-/// `/api/public/dl/{hash}?inline=true` (see deploy/).
-pub fn short_page_url(short_base: &BaseUrl, hash: &str) -> String {
-    format!("{}/{}", short_base.as_str(), utf8_percent_encode(hash, SEGMENT))
-}
-
-/// Append a cache-busting parameter, for retesting a link in Discord.
-pub fn with_cache_bust(url: &str, v: u32) -> String {
-    let sep = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{sep}v={v}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,18 +157,5 @@ mod tests {
             public_file_url(&with_base, "h", "video.mp4", false),
             "https://example.com/files/api/public/dl/h/video.mp4"
         );
-        assert_eq!(
-            with_cache_bust("https://x/a?inline=true", 2),
-            "https://x/a?inline=true&v=2"
-        );
-        assert_eq!(with_cache_bust("https://x/a", 3), "https://x/a?v=3");
-    }
-
-    #[test]
-    fn builds_short_urls() {
-        let short = BaseUrl::parse("https://fb.example.com/c/").unwrap();
-        assert_eq!(short_page_url(&short, "uh4SfNAS"), "https://fb.example.com/c/uh4SfNAS");
-        let sub = BaseUrl::parse("https://c.example.com").unwrap();
-        assert_eq!(short_page_url(&sub, "Ab-_12cd"), "https://c.example.com/Ab-_12cd");
     }
 }

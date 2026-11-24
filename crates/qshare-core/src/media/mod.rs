@@ -1,9 +1,9 @@
-//! ffprobe / ffmpeg wrappers and MP4 box inspection.
+//! ffprobe for table metadata, ffmpeg for table thumbnails.
+//! Clips are shared as they are; nothing here touches the original files.
 
-pub mod mp4;
 pub mod probe;
+pub mod thumb;
 pub mod tools;
-pub mod transcode;
 
 /// Hide the console window that would otherwise flash for each ffmpeg/ffprobe run.
 pub(crate) fn no_window(cmd: &mut tokio::process::Command) {
