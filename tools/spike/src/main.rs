@@ -356,7 +356,8 @@ async fn share_cmd(args: &[String]) -> Result<()> {
     if rec.page_url != rec.page_url_long {
         println!("Long page link (no proxy rewrite needed): {}", rec.page_url_long);
     }
-    println!("PAGE LINK (paste in Discord): {}", rec.page_url);
+    println!("PAGE LINK: {}", rec.page_url);
+    println!("PASTE IN DISCORD: {}", share::clipboard_text(&rec, s.share.link_format));
     println!("Revoke later with: spike revoke {}", rec.id);
     Ok(())
 }

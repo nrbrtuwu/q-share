@@ -71,11 +71,23 @@ pub enum DiscordCopy {
     Off,
 }
 
+/// What "copy link" puts on the clipboard.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkFormat {
+    /// `[Game · 2026-11-18 20:41](url)`: Discord shows the title, still embeds the player.
+    #[default]
+    Masked,
+    /// The bare URL.
+    Plain,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ShareSettings {
     /// 1, 7, 30, or 0 for no expiry.
     pub expiry_days: u32,
+    pub link_format: LinkFormat,
     pub discord_copy: DiscordCopy,
     /// "auto" or an ffmpeg encoder name.
     pub encoder: String,
@@ -87,6 +99,7 @@ impl Default for ShareSettings {
     fn default() -> Self {
         ShareSettings {
             expiry_days: 7,
+            link_format: LinkFormat::Masked,
             discord_copy: DiscordCopy::Auto,
             encoder: "auto".into(),
             detected_encoder: String::new(),

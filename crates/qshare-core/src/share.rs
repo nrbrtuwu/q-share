@@ -32,6 +32,9 @@ pub struct ShareRecord {
     /// Direct File Browser link to the page; always works, no proxy rewrite needed.
     #[serde(default)]
     pub page_url_long: String,
+    /// og:title of the page, also the text of a masked link.
+    #[serde(default)]
+    pub title: String,
     pub video_url: String,
     pub image_url: String,
     pub video_share: ShareLink,
@@ -191,7 +194,7 @@ async fn build(
     let modified: DateTime<Local> = std::fs::metadata(clip)?.modified()?.into();
     let title = page_title(game_name(&mapping.windows_root, clip).as_deref(), modified);
     let page = EmbedPage {
-        title,
+        title: title.clone(),
         video_url: video_url.clone(),
         video_mime: mime,
         video_width: info.width,
@@ -218,6 +221,7 @@ async fn build(
         asset_dir: asset_dir.to_path_buf(),
         page_url,
         page_url_long,
+        title,
         video_url,
         image_url,
         expire: page_share.expire,
@@ -231,6 +235,36 @@ async fn build(
         height: info.height,
         created: chrono::Utc::now().timestamp(),
     })
+}
+
+/// Discord markdown masked link: `[text](url)`. Brackets, backslashes and
+/// markdown markers in the text are escaped so the clip name cannot break it.
+pub fn masked_link(text: &str, url: &str) -> String {
+    let mut t = String::with_capacity(text.len());
+    for ch in text.trim().chars() {
+        match ch {
+            '[' | ']' | '\\' | '*' | '_' | '~' | '`' | '|' | '<' | '>' => {
+                t.push('\\');
+                t.push(ch);
+            }
+            '\n' | '\r' => t.push(' '),
+            c => t.push(c),
+        }
+    }
+    if t.is_empty() {
+        t.push_str("Clip");
+    }
+    // Discord ends the URL at the first ')' or whitespace; encode both.
+    let u = url.replace(')', "%29").replace('(', "%28").replace(' ', "%20");
+    format!("[{t}]({u})")
+}
+
+/// Text for the clipboard in the configured format.
+pub fn clipboard_text(rec: &ShareRecord, format: crate::config::LinkFormat) -> String {
+    match format {
+        crate::config::LinkFormat::Plain => rec.page_url.clone(),
+        crate::config::LinkFormat::Masked => masked_link(&rec.title, &rec.page_url),
+    }
 }
 
 /// Delete the three shares and the asset folder.
@@ -279,6 +313,18 @@ mod tests {
         let root = Path::new(r"Y:\Clips");
         assert_eq!(game_name(root, &root.join("Valorant").join("a.mp4")).as_deref(), Some("Valorant"));
         assert_eq!(game_name(root, &root.join("a.mp4")), None);
+    }
+
+    #[test]
+    fn builds_masked_links() {
+        let url = "https://fb.example.com/api/public/dl/uh4SfNAS?inline=true";
+        assert_eq!(
+            masked_link("Clip · 2026-11-18 20:41", url),
+            "[Clip · 2026-11-18 20:41](https://fb.example.com/api/public/dl/uh4SfNAS?inline=true)"
+        );
+        assert_eq!(masked_link("a]b[c*d_e\\", "https://x/y"), r"[a\]b\[c\*d\_e\\](https://x/y)");
+        assert_eq!(masked_link("  ", "https://x/(y)"), "[Clip](https://x/%28y%29)");
+        assert_eq!(masked_link("two\nlines", "https://x"), "[two lines](https://x)");
     }
 
     #[test]
