@@ -132,28 +132,28 @@ function closeMenu() {
 }
 
 // =====================================================================
-// Main window
+// Main window: icon rail, clip grid, settings page
 // =====================================================================
 
 const TILE_W = 188;   // tile 184 + 4 gap
 const TILE_H = 148;   // tile 144 + 4 gap
-const PAD = 8;
+const PAD = 12;
 const OVERSCAN_ROWS = 2;
 
 const rows = new Map();     // id -> clip row
-let view = [];              // ids after folder filter, search and sort
+let view = [];              // ids after search and sort
 let folders = [];
 let startupErrors = [];
 let thumbnails = true;
-let folderIdx = 0;
 let query = "";
 let sort = { key: "mtime", dir: -1 };
 let selectedId = null;
 let cols = 1;
-let statusNote = "";
+let page = "clips";
 
 const content = $("content");
 const grid = $("grid");
+const searchEl = $("search");
 
 const SORTS = [
   { key: "name", label: "Name", val: (r) => r.name.toLowerCase(), dir: 1 },
@@ -167,11 +167,9 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 
 function rebuildView() {
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const root = folders[folderIdx]?.path;
   const s = SORTS.find((x) => x.key === sort.key);
   const list = [];
   for (const r of rows.values()) {
-    if (root && r.root !== root) continue;
     if (tokens.length) {
       const hay = `${r.name} ${r.game || ""}`.toLowerCase();
       if (!tokens.every((t) => hay.includes(t))) continue;
@@ -187,7 +185,7 @@ function rebuildView() {
   if (selectedId != null && !view.includes(selectedId)) selectedId = null;
   layout();
   renderEmpty();
-  renderStatus();
+  renderNote();
 }
 
 // ---------- virtual grid ----------
@@ -270,7 +268,7 @@ content.addEventListener("scroll", () => {
   rafPending = true;
   requestAnimationFrame(() => { rafPending = false; renderTiles(false); });
 });
-new ResizeObserver(() => layout()).observe(content);
+new ResizeObserver(() => { if (page === "clips") layout(); }).observe(content);
 
 // ---------- selection ----------
 
@@ -278,8 +276,6 @@ function select(id, scroll) {
   selectedId = id;
   for (const [rid, item] of rendered) item.el.classList.toggle("sel", rid === id);
   if (scroll) scrollToSelected();
-  $("props-btn").disabled = id == null;
-  renderStatus();
 }
 
 function scrollToSelected() {
@@ -292,11 +288,10 @@ function scrollToSelected() {
 
 function move(delta) {
   if (!view.length) return;
-  let i = view.indexOf(selectedId);
+  const i = view.indexOf(selectedId);
   if (i < 0) { select(view[0], true); return; }
   const next = i + delta;
   if (next < 0 || next >= view.length) {
-    // Up/Down at the edge stays; PageUp/PageDown clamp to the ends.
     if (Math.abs(delta) > cols) select(view[next < 0 ? 0 : view.length - 1], true);
     return;
   }
@@ -323,8 +318,7 @@ content.addEventListener("contextmenu", (e) => {
 // ---------- menus ----------
 
 function clipMenu(id, x, y) {
-  const r = rows.get(id);
-  if (!r) return;
+  if (!rows.get(id)) return;
   openMenu(
     [
       { label: "Open file location", icon: ICONS.openFolder, run: () => invoke("reveal", { id }).catch(showError) },
@@ -337,20 +331,18 @@ function clipMenu(id, x, y) {
   );
 }
 
-function sortItems() {
+function viewMenu(x, y) {
   const items = SORTS.map((s) => ({
-    label: s.label,
+    label: `Sort by ${s.label.toLowerCase()}`,
     icon: sort.key === s.key ? ICONS.dot : "",
     run: () => setSort(s.key, s.dir),
   }));
   items.push("-");
   items.push({ label: "Ascending", icon: sort.dir > 0 ? ICONS.check : "", run: () => setSort(sort.key, 1) });
   items.push({ label: "Descending", icon: sort.dir < 0 ? ICONS.check : "", run: () => setSort(sort.key, -1) });
-  return items;
-}
-
-function viewMenu(x, y) {
-  openMenu([...sortItems(), "-", { label: "Refresh", key: "F5", run: refresh }], x, y);
+  items.push("-");
+  items.push({ label: "Refresh", key: "F5", run: refresh });
+  openMenu(items, x, y);
 }
 
 function setSort(key, dir) {
@@ -358,14 +350,6 @@ function setSort(key, dir) {
   rebuildView();
   if (selectedId != null) scrollToSelected();
 }
-
-$("sort-btn").addEventListener("click", (e) => {
-  const r = e.currentTarget.getBoundingClientRect();
-  openMenu(sortItems(), r.left, r.bottom + 4);
-});
-
-$("props-btn").addEventListener("click", () => { if (selectedId != null) openProperties(selectedId); });
-$("refresh").addEventListener("click", refresh);
 
 function refresh() {
   invoke("rescan").catch(showError);
@@ -380,87 +364,164 @@ function openProperties(id) {
   invoke("open_properties", { id }).catch(showError);
 }
 
-// ---------- chrome: address bar, nav pane, status ----------
-
-function renderAddress() {
-  const f = folders[folderIdx];
-  const addr = $("address");
-  if (!f) { addr.innerHTML = ICONS.pc; return; }
-  const parts = f.path.replace(/\\+$/, "").split("\\").filter(Boolean);
-  addr.innerHTML = ICONS.folder + parts.map((p) => `${ICONS.chevron}<span class="crumb">${esc(p)}</span>`).join("");
-  $("search").placeholder = `Search ${parts[parts.length - 1] || "clips"}`;
-}
-
-function renderNav() {
-  $("navpane").innerHTML = folders
-    .map((f, i) => {
-      const name = f.path.replace(/\\+$/, "").split("\\").pop() || f.path;
-      return `<div class="navitem${i === folderIdx ? " sel" : ""}" data-i="${i}" title="${esc(f.path)}">${ICONS.folder}<span>${esc(name)}</span></div>`;
-    })
-    .join("");
-}
-
-$("navpane").addEventListener("click", (e) => {
-  const it = e.target.closest(".navitem");
-  if (!it) return;
-  folderIdx = Number(it.dataset.i);
-  content.scrollTop = 0;
-  renderNav();
-  renderAddress();
-  rebuildView();
-});
+// ---------- empty text and the bottom note ----------
 
 function renderEmpty() {
   const el = $("empty");
   let text = "";
-  if (!folders.length) text = "No clip folders yet. Add one in Settings.";
-  else if (folders[folderIdx]?.error) text = `Error: ${folders[folderIdx].error}`;
+  const folderError = folders.find((f) => f.error);
+  if (!folders.length) text = "No clip folder yet. Open Settings to add one.";
+  else if (folderError && !rows.size) text = `Error: ${folderError.error}`;
   else if (!view.length) text = query ? "No items match your search." : "This folder is empty.";
   el.textContent = text;
   el.hidden = !text;
 }
 
-function renderStatus() {
-  $("status-count").textContent = `${view.length.toLocaleString()} ${view.length === 1 ? "item" : "items"}`;
-  const r = rows.get(selectedId);
-  $("status-sel").textContent = r ? `1 item selected  ${sizeShort(r.size)}` : "";
+let noteText = "";
+let noteTimer = 0;
 
-  let pending = 0, thumbsLeft = 0, settling = 0;
-  for (const x of rows.values()) {
-    if (x.state === "settling") settling++;
-    else if (x.state === "pending") pending++;
-    else if (thumbnails && x.state === "probed" && !x.thumb && !x.thumb_failed) thumbsLeft++;
-  }
+function renderNote() {
+  const el = $("note");
   const problems = [...startupErrors, ...folders.filter((f) => f.error).map((f) => f.error)];
-  let work = "";
-  if (problems.length) work = `Error: ${problems[0]}`;
-  else if (statusNote) work = statusNote;
-  else if (settling) work = `${settling} still recording`;
-  else if (pending + thumbsLeft) work = `Loading thumbnails: ${(pending + thumbsLeft).toLocaleString()} left`;
-  $("status-work").textContent = work;
+  const text = noteText || (problems.length ? `Error: ${problems[0]}` : "");
+  el.textContent = text;
+  el.hidden = !text || page !== "clips";
 }
 
-let flashTimer = 0;
-function flash(text) {
-  statusNote = text;
-  renderStatus();
-  clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => { statusNote = ""; renderStatus(); }, 2500);
+function flash(text, ms = 2500) {
+  noteText = text;
+  renderNote();
+  clearTimeout(noteTimer);
+  noteTimer = setTimeout(() => { noteText = ""; renderNote(); }, ms);
 }
 
 function showError(e) {
-  statusNote = errorText(e);
-  renderStatus();
-  clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => { statusNote = ""; renderStatus(); }, 8000);
+  flash(errorText(e), 8000);
 }
+
+// ---------- rail and pages ----------
+
+function showPage(p) {
+  page = p;
+  $("page-clips").hidden = p !== "clips";
+  $("page-settings").hidden = p !== "settings";
+  $("nav-clips").classList.toggle("sel", p === "clips");
+  $("nav-settings").classList.toggle("sel", p === "settings");
+  closeMenu();
+  if (p === "clips") { layout(); content.focus({ preventScroll: true }); renderNote(); }
+  if (p === "settings") loadSettings();
+}
+
+function openSearch() {
+  showPage("clips");
+  $("searchbar").hidden = false;
+  $("nav-search").classList.add("sel");
+  searchEl.focus();
+  searchEl.select();
+  layout();
+}
+
+function closeSearch() {
+  searchEl.value = "";
+  $("searchbar").hidden = true;
+  $("nav-search").classList.remove("sel");
+  if (query) setQuery("");
+  else layout();
+  content.focus({ preventScroll: true });
+}
+
+$("nav-clips").addEventListener("click", () => showPage("clips"));
+$("nav-settings").addEventListener("click", () => showPage("settings"));
+$("nav-search").addEventListener("click", () => ($("searchbar").hidden ? openSearch() : closeSearch()));
+
+let searchTimer = 0;
+function setQuery(q) {
+  query = q.trim();
+  content.scrollTop = 0;
+  rebuildView();
+}
+searchEl.addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => setQuery(searchEl.value), 80);
+});
+
+// ---------- settings page ----------
+
+const form = $("settings-form");
+
+function formData() {
+  const f = form.elements;
+  return {
+    lan_url: f.lan_url.value.trim(),
+    public_url: f.public_url.value.trim(),
+    username: f.username.value.trim(),
+    password: f.password.value,
+    has_password: false,
+    folder: f.folder.value.trim(),
+    server_path: f.server_path.value.trim(),
+    expiry_days: Number(f.expiry_days.value),
+    link_format: f.link_format.value,
+    thumbnails: f.thumbnails.checked,
+    ffmpeg: f.ffmpeg.value.trim(),
+    ffprobe: f.ffprobe.value.trim(),
+  };
+}
+
+async function loadSettings() {
+  for (const id of ["test-result", "detect-result", "save-result"]) $(id).textContent = "";
+  try {
+    const s = await invoke("get_settings");
+    const f = form.elements;
+    for (const k of ["lan_url", "public_url", "username", "folder", "server_path", "ffmpeg", "ffprobe"]) f[k].value = s[k] || "";
+    f.password.value = "";
+    f.password.placeholder = s.has_password ? "Saved (type to change)" : "";
+    f.expiry_days.value = String(s.expiry_days);
+    f.link_format.value = s.link_format;
+    f.thumbnails.checked = s.thumbnails;
+  } catch (e) {
+    $("save-result").textContent = errorText(e);
+  }
+}
+
+async function runAction(button, resultId, fn) {
+  const btn = $(button);
+  const out = $(resultId);
+  btn.disabled = true;
+  out.textContent = "Working…";
+  try {
+    out.textContent = await fn();
+  } catch (e) {
+    out.textContent = errorText(e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+$("btn-test").addEventListener("click", () => runAction("btn-test", "test-result", () => invoke("test_connection", { form: formData() })));
+
+$("btn-detect").addEventListener("click", () =>
+  runAction("btn-detect", "detect-result", async () => {
+    const path = await invoke("detect_folder", { form: formData() });
+    form.elements.server_path.value = path;
+    return `Found: ${path}`;
+  })
+);
+
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  runAction("btn-save", "save-result", async () => {
+    await invoke("save_settings", { form: formData() });
+    return "Saved. Restarting…";
+  });
+});
 
 // ---------- keyboard ----------
 
 function onMainKey(e) {
-  const inSearch = document.activeElement === $("search");
   const k = e.key;
-  if (e.ctrlKey && !e.shiftKey && k.toLowerCase() === "f") { e.preventDefault(); $("search").focus(); $("search").select(); return; }
+  if (e.ctrlKey && !e.shiftKey && k.toLowerCase() === "f") { e.preventDefault(); openSearch(); return; }
+  if (page !== "clips") return;
+  const inSearch = document.activeElement === searchEl;
   if (k === "F5") { e.preventDefault(); refresh(); return; }
   if (e.altKey && k === "Enter") { e.preventDefault(); if (selectedId != null) openProperties(selectedId); return; }
   if (e.ctrlKey && e.shiftKey && k.toLowerCase() === "c" && selectedId != null) { e.preventDefault(); copyPath(selectedId); return; }
@@ -472,27 +533,17 @@ function onMainKey(e) {
     return;
   }
   if (inSearch) {
-    if (k === "Escape") { $("search").value = ""; setQuery(""); content.focus(); }
-    else if (k === "ArrowDown") { e.preventDefault(); content.focus(); move(selectedId == null ? 0 : cols); }
+    if (k === "Escape") { e.preventDefault(); closeSearch(); }
+    else if (k === "ArrowDown" || k === "Enter") { e.preventDefault(); content.focus(); if (selectedId == null) move(0); }
     return;
   }
   if (e.ctrlKey || e.altKey || e.metaKey) return;
-  const page = cols * Math.max(1, Math.floor(content.clientHeight / TILE_H));
-  const moves = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols, PageDown: page, PageUp: -page };
+  const pageStep = cols * Math.max(1, Math.floor(content.clientHeight / TILE_H));
+  const moves = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols, PageDown: pageStep, PageUp: -pageStep };
   if (k in moves) { e.preventDefault(); move(moves[k]); return; }
-  if (k === "Home" || k === "End") { e.preventDefault(); if (view.length) select(view[k === "Home" ? 0 : view.length - 1], true); }
+  if (k === "Home" || k === "End") { e.preventDefault(); if (view.length) select(view[k === "Home" ? 0 : view.length - 1], true); return; }
+  if (k === "Escape" && !$("searchbar").hidden) closeSearch();
 }
-
-let searchTimer = 0;
-function setQuery(q) {
-  query = q.trim();
-  content.scrollTop = 0;
-  rebuildView();
-}
-$("search").addEventListener("input", (e) => {
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => setQuery(e.target.value), 80);
-});
 
 // ---------- startup ----------
 
@@ -504,7 +555,7 @@ function scheduleRebuild() {
 }
 
 async function mainWindow() {
-  $("explorer").hidden = false;
+  $("app").hidden = false;
   document.addEventListener("keydown", onMainKey);
   await listen("clips", (e) => {
     for (const r of e.payload.upsert) rows.set(r.id, r);
@@ -514,17 +565,16 @@ async function mainWindow() {
   await listen("folder", (e) => {
     if (folders[e.payload.index]) folders[e.payload.index].error = e.payload.error;
     renderEmpty();
-    renderStatus();
+    renderNote();
   });
   const boot = await invoke("bootstrap");
   folders = boot.folders;
   startupErrors = boot.errors;
   thumbnails = boot.thumbnails;
   for (const r of boot.rows) rows.set(r.id, r);
-  renderNav();
-  renderAddress();
   rebuildView();
-  content.focus();
+  if (!folders.length) showPage("settings");
+  else content.focus();
 }
 
 // =====================================================================

@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use anyhow::{anyhow, bail, Result};
 use qshare_core::config::{self, ClipFolder, FolderMode, Settings};
-use qshare_core::mapping::server_root_candidates;
+use qshare_core::mapping::detect_server_root;
 use qshare_core::server::filebrowser::FileBrowserClient;
 use qshare_core::server::FileServer;
 use qshare_core::share;
@@ -173,25 +173,11 @@ async fn detect() -> Result<()> {
     let (mut s, path) = load()?;
     let f = folder(&s)?.clone();
     let c = client(&s)?;
-    let clip = newest_clip(&f.windows_path)?;
-    let local_size = std::fs::metadata(&clip)?.len();
-    let rel = clip.strip_prefix(&f.windows_path)?.to_string_lossy().replace('\\', "/");
-    println!("Test clip: {} ({local_size} bytes)", clip.display());
-    for root in server_root_candidates(&f.windows_path) {
-        let candidate = format!("{}/{}", root.trim_end_matches('/'), rel);
-        match c.stat(&candidate).await {
-            Ok(r) if !r.is_dir && r.size == local_size => {
-                println!("Found: {candidate} (sizes match)");
-                s.folders[0].server_path = root.clone();
-                s.save(&path)?;
-                println!("Saved server_path = {root}");
-                return Ok(());
-            }
-            Ok(r) => println!("  {candidate}: exists but size {} != {local_size}", r.size),
-            Err(e) => println!("  {candidate}: {e}"),
-        }
-    }
-    bail!("File Browser does not show this folder under any expected path. Set it: spike setup --server-path /path")
+    let root = detect_server_root(&c, &f.windows_path).await?;
+    s.folders[0].server_path = root.clone();
+    s.save(&path)?;
+    println!("Found and saved server_path = {root}");
+    Ok(())
 }
 
 fn newest_clip(dir: &Path) -> Result<PathBuf> {

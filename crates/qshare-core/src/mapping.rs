@@ -157,6 +157,35 @@ pub fn server_root_candidates(windows_root: &Path) -> Vec<String> {
     out
 }
 
+/// Find the File Browser path of a Windows clip folder: take the newest clip,
+/// ask File Browser for it under each candidate root, and keep the root
+/// where the file exists with the same size.
+pub async fn detect_server_root(server: &dyn crate::server::FileServer, windows_root: &Path) -> Result<String> {
+    let root = windows_root.to_path_buf();
+    let found = tokio::task::spawn_blocking(move || crate::scan::scan_folder(&root))
+        .await
+        .map_err(|e| Error::other(e.to_string()))?
+        .map_err(|e| Error::Mapping(format!("Cannot read {}: {e}", windows_root.display())))?;
+    let clip = found
+        .iter()
+        .max_by_key(|f| f.mtime_ms)
+        .ok_or_else(|| Error::Mapping(format!("No clips in {} to test with.", windows_root.display())))?;
+    let rel = relative_components(windows_root, &clip.path)
+        .ok_or_else(|| Error::Mapping("Clip is outside the folder.".into()))?
+        .join("/");
+    for candidate_root in server_root_candidates(windows_root) {
+        let candidate = join_server(&candidate_root, &[rel.clone()]);
+        if let Ok(r) = server.stat(&candidate).await {
+            if !r.is_dir && r.size == clip.size {
+                return Ok(candidate_root);
+            }
+        }
+    }
+    Err(Error::Mapping(
+        "File Browser does not show this folder. Make sure File Browser can see it, or type its File Browser path.".into(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

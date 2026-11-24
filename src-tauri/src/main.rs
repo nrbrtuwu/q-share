@@ -5,6 +5,7 @@ mod commands;
 mod library;
 mod prober;
 mod protocol;
+mod settings;
 mod state;
 
 use tauri::Manager;
@@ -30,7 +31,11 @@ fn main() {
             commands::rescan,
             commands::reveal,
             commands::clip_properties,
-            commands::open_properties
+            commands::open_properties,
+            settings::get_settings,
+            settings::test_connection,
+            settings::detect_folder,
+            settings::save_settings
         ])
         .run(tauri::generate_context!())
         .expect("q-share failed to start");

@@ -8,41 +8,104 @@
 </head>
 <body>
 
-<!-- Main window: File Explorer style, Large icons view. -->
-<div id="explorer" class="explorer" hidden>
-  <header class="addressbar">
-    <button id="refresh" class="iconbtn" type="button" title="Refresh (F5)" aria-label="Refresh">
-      <svg viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
+<!-- Main window: icon rail + clip grid, or the settings page. -->
+<div id="app" class="app" hidden>
+  <nav class="rail" aria-label="Navigation">
+    <button id="nav-clips" class="railbtn sel" type="button" title="Clips">
+      <svg viewBox="0 0 16 16"><rect x="2" y="3.5" width="12" height="9" rx="1"/><path d="M6.5 6v4l3.5-2z"/></svg>
     </button>
-    <div class="address" id="address"></div>
-    <label class="searchbox">
-      <input id="search" type="search" spellcheck="false" autocomplete="off">
+    <button id="nav-search" class="railbtn" type="button" title="Search (Ctrl+F)">
       <svg viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l4 4"/></svg>
-    </label>
-  </header>
-  <div class="cmdbar">
-    <button id="sort-btn" class="cmd" type="button">
-      <svg viewBox="0 0 16 16"><path d="M4 2v12M1.5 11.5L4 14l2.5-2.5M9 4h6M9 8h4.5M9 12h3"/></svg>
-      <span>Sort</span>
-      <svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>
     </button>
-    <button id="props-btn" class="cmd" type="button" disabled>
-      <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7v4.5M8 4.6v.1"/></svg>
-      <span>Properties</span>
+    <div class="rail-gap"></div>
+    <button id="nav-settings" class="railbtn" type="button" title="Settings">
+      <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M6.8 1.5h2.4l.4 1.7 1.2.5 1.5-.9 1.7 1.7-.9 1.5.5 1.2 1.7.4v2.4l-1.7.4-.5 1.2.9 1.5-1.7 1.7-1.5-.9-1.2.5-.4 1.7H6.8l-.4-1.7-1.2-.5-1.5.9-1.7-1.7.9-1.5-.5-1.2-1.7-.4V6.8l1.7-.4.5-1.2-.9-1.5 1.7-1.7 1.5.9 1.2-.5z"/></svg>
     </button>
-  </div>
-  <main>
-    <nav class="navpane" id="navpane" aria-label="Clip folders"></nav>
-    <section id="content" class="content" tabindex="0" aria-label="Clips">
+  </nav>
+
+  <section id="page-clips" class="page">
+    <div id="searchbar" class="searchbar" hidden>
+      <svg viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l4 4"/></svg>
+      <input id="search" type="search" placeholder="Search clips" spellcheck="false" autocomplete="off">
+    </div>
+    <div id="content" class="content" tabindex="0" aria-label="Clips">
       <div id="grid" class="grid"></div>
       <p id="empty" class="empty" hidden></p>
-    </section>
-  </main>
-  <footer class="statusbar">
-    <span id="status-count"></span>
-    <span id="status-sel"></span>
-    <span id="status-work" class="grow"></span>
-  </footer>
+    </div>
+    <div id="note" class="note" hidden></div>
+  </section>
+
+  <section id="page-settings" class="page settings" hidden>
+    <form id="settings-form" class="settings-inner" autocomplete="off">
+      <h1>Settings</h1>
+
+      <h2>File Browser</h2>
+      <div class="group">
+        <label class="field"><span>API address</span>
+          <input name="lan_url" placeholder="http://100.64.0.100:5469" spellcheck="false">
+          <small>LAN or Tailscale address the app uses to sign in and create shares.</small></label>
+        <label class="field"><span>Public address</span>
+          <input name="public_url" placeholder="https://files.example.com" spellcheck="false">
+          <small>HTTPS address Discord loads clips from.</small></label>
+        <label class="field"><span>Username</span>
+          <input name="username" spellcheck="false"></label>
+        <label class="field"><span>Password</span>
+          <input name="password" type="password">
+          <small id="pw-hint">Saved in Windows Credential Manager.</small></label>
+        <div class="actions">
+          <button id="btn-test" type="button">Test connection</button>
+          <span id="test-result" class="result"></span>
+        </div>
+      </div>
+
+      <h2>Clip folder</h2>
+      <div class="group">
+        <label class="field"><span>Folder on this PC</span>
+          <input name="folder" placeholder="Y:\Clips" spellcheck="false"></label>
+        <label class="field"><span>Same folder in File Browser</span>
+          <input name="server_path" placeholder="/Clips" spellcheck="false"></label>
+        <div class="actions">
+          <button id="btn-detect" type="button">Detect</button>
+          <span id="detect-result" class="result"></span>
+        </div>
+      </div>
+
+      <h2>Sharing</h2>
+      <div class="group">
+        <label class="field"><span>Links expire after</span>
+          <select name="expiry_days">
+            <option value="1">1 day</option>
+            <option value="7">7 days</option>
+            <option value="30">30 days</option>
+            <option value="0">Never</option>
+          </select></label>
+        <label class="field"><span>Copy link as</span>
+          <select name="link_format">
+            <option value="masked">Title link, e.g. [Clip · 2026-11-18 20:41](…)</option>
+            <option value="plain">Plain URL</option>
+          </select></label>
+      </div>
+
+      <h2>Display</h2>
+      <div class="group">
+        <label class="check"><input name="thumbnails" type="checkbox"> Show thumbnails</label>
+      </div>
+
+      <h2>FFmpeg</h2>
+      <div class="group">
+        <label class="field"><span>ffmpeg.exe</span>
+          <input name="ffmpeg" placeholder="Found on PATH" spellcheck="false"></label>
+        <label class="field"><span>ffprobe.exe</span>
+          <input name="ffprobe" placeholder="Found on PATH" spellcheck="false"></label>
+        <small class="hint">Leave empty to use the copies on PATH. Used for thumbnails and clip details.</small>
+      </div>
+
+      <div class="actions save-row">
+        <button id="btn-save" class="primary" type="submit">Save and restart</button>
+        <span id="save-result" class="result"></span>
+      </div>
+    </form>
+  </section>
 </div>
 
 <!-- Properties window: same files, opened with ?props=<id>. -->
