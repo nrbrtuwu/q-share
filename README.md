@@ -27,6 +27,16 @@ cargo build -p qshare-spike
 Settings: `%APPDATA%\com.qshare.app\config.toml`. Share records from the spike:
 `%LOCALAPPDATA%\com.qshare.app\spike\`.
 
+## Public proxy
+
+`deploy/` holds the public-side proxy config. It serves only `/api/public/dl/` and short
+page links `/c/{hash}`, and returns 404 for everything else.
+
+- `nginx-proxy-manager-advanced.conf`: paste into the proxy host's Advanced tab in NPM.
+- `nginx-server.conf`: the same rules as a plain nginx server block.
+
+Turn on short links with `spike setup --short https://YOUR-HOST/c`.
+
 ## Requirements
 
 - File Browser 2.63.23 (the final release of filebrowser/filebrowser).

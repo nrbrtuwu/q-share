@@ -16,6 +16,7 @@ use crate::media::probe::{self, ProbeInfo};
 use crate::media::tools::Tools;
 use crate::media::transcode::{self, CopyPlan, Encoder};
 use crate::server::{Expiry, FileServer, ShareLink};
+use crate::urls::{short_page_url, BaseUrl};
 use crate::{Error, Result};
 
 pub const PAGE_NAME: &str = "index.html";
@@ -26,7 +27,11 @@ pub struct ShareRecord {
     pub id: String,
     pub clip_path: PathBuf,
     pub asset_dir: PathBuf,
+    /// The link to paste in Discord: short if configured, else the long one.
     pub page_url: String,
+    /// Direct File Browser link to the page; always works, no proxy rewrite needed.
+    #[serde(default)]
+    pub page_url_long: String,
     pub video_url: String,
     pub image_url: String,
     pub video_share: ShareLink,
@@ -60,6 +65,8 @@ pub enum Stage {
 #[derive(Debug, Clone)]
 pub struct DirectOptions {
     pub expiry: Expiry,
+    /// Short page link base (proxy rewrite). None = long File Browser link.
+    pub short_link_base: Option<BaseUrl>,
     /// False when Discord copy is "off" (or the user declined in "ask" mode).
     pub allow_copy: bool,
     pub encoder: Encoder,
@@ -197,13 +204,18 @@ async fn build(
     tokio::fs::write(&page_file, page.render()).await?;
     let page_share = server.create_share(&mapping.to_server(&page_file)?, opts.expiry).await?;
     created.push(page_share.clone());
-    let page_url = server.public_url(&page_share, PAGE_NAME);
+    let page_url_long = server.public_url(&page_share, PAGE_NAME);
+    let page_url = match &opts.short_link_base {
+        Some(base) => short_page_url(base, &page_share.hash),
+        None => page_url_long.clone(),
+    };
 
     Ok(ShareRecord {
         id: id.to_string(),
         clip_path: clip.to_path_buf(),
         asset_dir: asset_dir.to_path_buf(),
         page_url,
+        page_url_long,
         video_url,
         image_url,
         expire: page_share.expire,

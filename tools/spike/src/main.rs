@@ -25,7 +25,7 @@ use qshare_core::urls::BaseUrl;
 use qshare_core::{secrets, version};
 
 const USAGE: &str = "\
-spike setup --lan URL --public URL --folder PATH [--server-path /x]
+spike setup --lan URL --public URL --folder PATH [--server-path /x] [--short URL|off]
 spike login [--user NAME]
 spike version
 spike check
@@ -109,6 +109,17 @@ fn setup(args: &[String]) -> Result<()> {
         }
         s.filebrowser.public_url = u.as_str().to_string();
     }
+    if let Some(v) = flag(args, "--short") {
+        if v.trim().is_empty() || v == "off" {
+            s.filebrowser.short_link_base.clear();
+        } else {
+            let u = BaseUrl::parse(&v)?;
+            if !u.is_https() {
+                bail!("The short link base must be https://.");
+            }
+            s.filebrowser.short_link_base = u.as_str().to_string();
+        }
+    }
     if let Some(v) = flag(args, "--folder") {
         let p = PathBuf::from(v);
         if !p.is_dir() {
@@ -133,9 +144,10 @@ fn setup(args: &[String]) -> Result<()> {
 
 fn toml_preview(s: &Settings) -> String {
     format!(
-        "  lan_url     = {}\n  public_url  = {}\n  username    = {}\n  folder      = {}\n  server_path = {}",
+        "  lan_url     = {}\n  public_url  = {}\n  short_links = {}\n  username    = {}\n  folder      = {}\n  server_path = {}",
         s.filebrowser.lan_url,
         s.filebrowser.public_url,
+        if s.filebrowser.short_link_base.is_empty() { "off" } else { &s.filebrowser.short_link_base },
         s.filebrowser.username,
         s.folders.first().map(|f| f.windows_path.display().to_string()).unwrap_or_default(),
         s.folders.first().map(|f| f.server_path.clone()).unwrap_or_default(),
@@ -299,7 +311,11 @@ async fn share_cmd(args: &[String]) -> Result<()> {
         }
         Some(name) => Encoder::from_name(name).ok_or_else(|| anyhow!("Unknown encoder {name}"))?,
     };
-    let opts = DirectOptions { expiry: s.share.expiry(), allow_copy: !has(args, "--no-copy"), encoder };
+    let short_link_base = match s.filebrowser.short_link_base.trim() {
+        "" => None,
+        v => Some(BaseUrl::parse(v)?),
+    };
+    let opts = DirectOptions { expiry: s.share.expiry(), short_link_base, allow_copy: !has(args, "--no-copy"), encoder };
 
     let started = Instant::now();
     let mut last_pct = -1i64;
@@ -337,6 +353,9 @@ async fn share_cmd(args: &[String]) -> Result<()> {
     println!("Image: {}", rec.image_url);
     println!("Expires: {}", if rec.expire == 0 { "never".to_string() } else { format!("unix {}", rec.expire) });
     println!();
+    if rec.page_url != rec.page_url_long {
+        println!("Long page link (no proxy rewrite needed): {}", rec.page_url_long);
+    }
     println!("PAGE LINK (paste in Discord): {}", rec.page_url);
     println!("Revoke later with: spike revoke {}", rec.id);
     Ok(())

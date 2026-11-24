@@ -25,6 +25,9 @@ pub struct FileBrowserSettings {
     pub lan_url: String,
     /// Public HTTPS URL that Discord fetches, e.g. https://fb.example.com
     pub public_url: String,
+    /// Optional short page links, e.g. https://fb.example.com/c. Needs the proxy
+    /// rewrite from deploy/. Empty = use the long File Browser link.
+    pub short_link_base: String,
     pub username: String,
 }
 
