@@ -1,0 +1,21 @@
+[package]
+name = "qshare"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "q-share: list, play and share game clips"
+
+[[bin]]
+name = "q-share"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+qshare-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+tauri-plugin-window-state.workspace = true
+tokio.workspace = true

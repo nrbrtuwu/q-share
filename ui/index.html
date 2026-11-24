@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>q-share</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="toolbar">
+  <input id="search" type="search" placeholder="Search name or game" spellcheck="false" autocomplete="off">
+  <button id="rescan" type="button">Rescan</button>
+</header>
+<main>
+  <section class="list" aria-label="Clips">
+    <div id="viewport" class="viewport" tabindex="0">
+      <div id="thead" class="thead" role="row"></div>
+      <div id="spacer" class="spacer"></div>
+      <p id="empty" class="empty" hidden></p>
+    </div>
+  </section>
+  <aside class="side">
+    <div id="details" class="details"><p class="muted">No clip selected.</p></div>
+  </aside>
+</main>
+<footer class="status">
+  <span id="status-left"></span>
+  <span id="status-right"></span>
+</footer>
+</body>
+</html>
