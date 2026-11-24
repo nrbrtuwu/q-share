@@ -16,6 +16,20 @@ pub struct Settings {
     pub share: ShareSettings,
     pub tools: ToolSettings,
     pub ui: UiSettings,
+    pub playback: PlaybackSettings,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct PlaybackSettings {
+    /// Audio tracks to play, 1-based (OBS tracks 1-6; up to 8 supported).
+    pub audio_tracks: Vec<u32>,
+}
+
+impl Default for PlaybackSettings {
+    fn default() -> Self {
+        PlaybackSettings { audio_tracks: (1..=8).collect() }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -164,6 +178,7 @@ mod tests {
         let partial: Settings = toml::from_str("[share]\nexpiry_days = 0\n").unwrap();
         assert_eq!(partial.share.expiry(), Expiry::Never);
         assert!(partial.ui.thumbnails);
+        assert_eq!(partial.playback.audio_tracks, vec![1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]

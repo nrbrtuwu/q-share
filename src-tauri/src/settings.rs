@@ -32,6 +32,9 @@ pub struct SettingsForm {
     thumbnails: bool,
     ffmpeg: String,
     ffprobe: String,
+    /// Audio tracks to play, 1-based.
+    #[serde(default)]
+    audio_tracks: Vec<u32>,
 }
 
 fn path_text(p: &Option<PathBuf>) -> String {
@@ -63,6 +66,7 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsForm {
         thumbnails: s.ui.thumbnails,
         ffmpeg: path_text(&s.tools.ffmpeg),
         ffprobe: path_text(&s.tools.ffprobe),
+        audio_tracks: s.playback.audio_tracks.clone(),
     }
 }
 
@@ -156,6 +160,10 @@ pub async fn save_settings(app: AppHandle, state: State<'_, AppState>, form: Set
     };
     s.share.link_format = if form.link_format == "plain" { LinkFormat::Plain } else { LinkFormat::Masked };
     s.ui.thumbnails = form.thumbnails;
+    let mut tracks: Vec<u32> = form.audio_tracks.iter().copied().filter(|t| (1..=8).contains(t)).collect();
+    tracks.sort_unstable();
+    tracks.dedup();
+    s.playback.audio_tracks = tracks;
     let opt = |t: &str| if t.trim().is_empty() { None } else { Some(PathBuf::from(t.trim())) };
     s.tools.ffmpeg = opt(&form.ffmpeg);
     s.tools.ffprobe = opt(&form.ffprobe);

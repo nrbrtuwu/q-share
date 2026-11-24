@@ -41,9 +41,11 @@
         <svg viewBox="0 0 16 16"><path d="M13.5 8h-11M7 3.5L2.5 8 7 12.5"/></svg>
       </button>
       <span id="pl-title" class="pl-title"></span>
+      <span id="pl-audio" class="pl-audio"></span>
     </div>
     <div id="pl-stage" class="pl-stage">
       <video id="video" preload="auto" playsinline></video>
+      <audio id="mix" preload="auto"></audio>
       <p id="pl-error" class="pl-error" hidden></p>
     </div>
     <div id="pl-controls" class="pl-controls">
@@ -117,6 +119,13 @@
             <option value="masked">Title link, e.g. [Clip · 2026-11-18 20:41](…)</option>
             <option value="plain">Plain URL</option>
           </select></label>
+      </div>
+
+      <h2>Playback</h2>
+      <div class="group">
+        <span>Audio tracks to play</span>
+        <div class="tracks" id="tracks"></div>
+        <small class="hint">Checked tracks are mixed together. In OBS, track 1 is usually everything and the others are single sources.</small>
       </div>
 
       <h2>Display</h2>

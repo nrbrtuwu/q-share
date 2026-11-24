@@ -1,6 +1,7 @@
 // No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod commands;
 mod library;
 mod prober;
@@ -20,6 +21,7 @@ fn main() {
         )
         .register_asynchronous_uri_scheme_protocol("thumb", protocol::thumb)
         .register_asynchronous_uri_scheme_protocol("clip", protocol::clip)
+        .register_asynchronous_uri_scheme_protocol("audio", audio::protocol)
         .setup(|app| {
             let (state, rescan_rx) = state::AppState::init()?;
             app.manage(state);
@@ -33,6 +35,7 @@ fn main() {
             commands::rescan,
             commands::reveal,
             commands::keyframes,
+            audio::prepare_audio,
             commands::clip_properties,
             commands::open_properties,
             settings::get_settings,

@@ -473,8 +473,14 @@ function formData() {
     thumbnails: f.thumbnails.checked,
     ffmpeg: f.ffmpeg.value.trim(),
     ffprobe: f.ffprobe.value.trim(),
+    audio_tracks: [...document.querySelectorAll("#tracks input:checked")].map((c) => Number(c.value)),
   };
 }
+
+// Track 1-8 checkboxes in Settings > Playback.
+$("tracks").innerHTML = [1, 2, 3, 4, 5, 6, 7, 8]
+  .map((n) => `<label class="check"><input type="checkbox" value="${n}"> Track ${n}</label>`)
+  .join("");
 
 async function loadSettings() {
   for (const id of ["test-result", "detect-result", "save-result"]) $(id).textContent = "";
@@ -487,6 +493,7 @@ async function loadSettings() {
     f.expiry_days.value = String(s.expiry_days);
     f.link_format.value = s.link_format;
     f.thumbnails.checked = s.thumbnails;
+    for (const c of document.querySelectorAll("#tracks input")) c.checked = (s.audio_tracks || []).includes(Number(c.value));
   } catch (e) {
     $("save-result").textContent = errorText(e);
   }
@@ -573,6 +580,7 @@ function openPlayer(id) {
   $("pl-time").textContent = `0:00 / ${fmtClock(r.duration)}`;
   keyframes = null;
   invoke("keyframes", { id }).then((k) => { if (playingId === id) keyframes = k; }).catch(() => {});
+  loadAudio(id);
   video.src = `http://clip.localhost/${id}?v=${r.mtime}`;
   video.play().catch(() => {});
   video.focus({ preventScroll: true });
@@ -582,6 +590,10 @@ function stopPlayer() {
   video.pause();
   video.removeAttribute("src");
   video.load();
+  mix.pause();
+  mix.removeAttribute("src");
+  mix.load();
+  setAudioMode("native");
   playingId = null;
   if (document.body.classList.contains("fullscreen")) setFullscreen(false);
 }
@@ -687,30 +699,105 @@ seekEl.addEventListener("change", () => {
 });
 seekEl.addEventListener("pointerup", () => { seeking = false; });
 
-// Volume, remembered between runs.
+// ---------- audio: native track 1, or a mix of the tracks chosen in Settings ----------
+
+const mix = $("mix");
+let audioMode = "native"; // "native" | "mixed" | "silent"
+const vol = { volume: 1, muted: false };
+
+// One volume control for whichever element is audible.
+function applyVolume() {
+  const mixed = audioMode === "mixed";
+  video.muted = mixed || audioMode === "silent" || vol.muted;
+  video.volume = vol.volume;
+  mix.volume = vol.volume;
+  mix.muted = !mixed || vol.muted;
+  volEl.value = vol.muted ? 0 : vol.volume;
+  setFill(volEl, vol.muted ? 0 : vol.volume);
+  $("pl-mute").classList.toggle("muted", vol.muted || vol.volume === 0);
+}
+function saveVolume() {
+  try { localStorage.setItem("q-share.volume", JSON.stringify(vol)); } catch { /* storage unavailable */ }
+}
 function loadVolume() {
   try {
     const v = JSON.parse(localStorage.getItem("q-share.volume") || "null");
-    if (v) { video.volume = v.volume; video.muted = v.muted; }
+    if (v && typeof v.volume === "number") { vol.volume = v.volume; vol.muted = !!v.muted; }
   } catch { /* storage unavailable */ }
-  syncVolume();
+  applyVolume();
 }
-function syncVolume() {
-  volEl.value = video.muted ? 0 : video.volume;
-  setFill(volEl, video.muted ? 0 : video.volume);
-  $("pl-mute").classList.toggle("muted", video.muted || video.volume === 0);
-}
-video.addEventListener("volumechange", () => {
-  syncVolume();
-  try { localStorage.setItem("q-share.volume", JSON.stringify({ volume: video.volume, muted: video.muted })); } catch { /* ignore */ }
-});
 volEl.addEventListener("input", () => {
-  video.volume = Number(volEl.value);
-  video.muted = video.volume === 0;
+  vol.volume = Number(volEl.value);
+  vol.muted = vol.volume === 0;
+  applyVolume();
+  saveVolume();
 });
 function toggleMute() {
-  if (video.muted && video.volume === 0) video.volume = 0.5;
-  video.muted = !video.muted;
+  if (vol.muted && vol.volume === 0) vol.volume = 0.5;
+  vol.muted = !vol.muted;
+  applyVolume();
+  saveVolume();
+}
+
+function setAudioMode(mode) {
+  audioMode = mode;
+  applyVolume();
+}
+
+// Keep the mixed track on the video's clock.
+function syncMix(force) {
+  if (audioMode !== "mixed" || !mix.getAttribute("src")) return;
+  if (force || Math.abs(mix.currentTime - video.currentTime) > 0.08) mix.currentTime = video.currentTime;
+  if (video.paused || video.readyState < 3) { if (!mix.paused) mix.pause(); }
+  else if (mix.paused) mix.play().catch(() => {});
+}
+video.addEventListener("play", () => syncMix(true));
+video.addEventListener("pause", () => syncMix(false));
+video.addEventListener("seeking", () => { if (audioMode === "mixed") mix.pause(); });
+video.addEventListener("seeked", () => syncMix(true));
+video.addEventListener("waiting", () => { if (audioMode === "mixed") mix.pause(); });
+video.addEventListener("playing", () => syncMix(true));
+setInterval(() => { if (playingId != null) syncMix(false); }, 250);
+
+function describeTracks(info) {
+  if (info.track_count <= 1) return "";
+  if (info.mode === "silent") return `No selected audio tracks (clip has ${info.track_count})`;
+  return `Audio tracks ${info.playing.join(", ")} of ${info.track_count}`;
+}
+
+function loadAudio(id) {
+  setAudioMode("native");
+  mix.pause();
+  mix.removeAttribute("src");
+  $("pl-audio").textContent = "";
+  let pending = true;
+  invoke("prepare_audio", { id })
+    .finally(() => { pending = false; })
+    .then((info) => {
+      if (playingId !== id) return;
+      if (info.mode === "mixed") {
+        $("pl-audio").textContent = describeTracks(info);
+        mix.src = info.url;
+        mix.addEventListener("canplay", () => {
+          if (playingId !== id) return;
+          setAudioMode("mixed");
+          syncMix(true);
+        }, { once: true });
+      } else {
+        setAudioMode(info.mode);
+        $("pl-audio").textContent = describeTracks(info);
+      }
+    })
+    .catch((e) => {
+      // Keep playing track 1 and say why the mix is missing.
+      if (playingId === id) $("pl-audio").textContent = errorText(e);
+    });
+  // Mixing reads the whole clip over the network; show that it is happening.
+  setTimeout(() => {
+    if (pending && playingId === id) {
+      $("pl-audio").textContent = "Mixing audio tracks… (playing track 1 meanwhile)";
+    }
+  }, 400);
 }
 
 // Full screen uses the real window, with the rail and title hidden.

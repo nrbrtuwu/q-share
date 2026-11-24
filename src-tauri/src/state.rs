@@ -25,6 +25,9 @@ pub struct AppState {
     pub startup_errors: Vec<String>,
     /// The clip the player is reading, with its block cache.
     pub stream: Mutex<Option<std::sync::Arc<crate::stream::ClipStream>>>,
+    /// Cached audio mixes (multi-track playback).
+    pub audio_dir: PathBuf,
+    pub mixer: crate::audio::Mixer,
 }
 
 impl AppState {
@@ -43,6 +46,8 @@ impl AppState {
         let thumbs_dir = data.join(format!("thumbs-{}", crate::prober::THUMB_WIDTH));
         std::fs::create_dir_all(&thumbs_dir)?;
         let _ = std::fs::remove_dir_all(data.join("thumbs"));
+        let audio_dir = data.join("audio");
+        std::fs::create_dir_all(&audio_dir)?;
         let tools = Tools::locate(settings.tools.ffmpeg.as_deref(), settings.tools.ffprobe.as_deref())
             .map_err(|e| e.to_string());
         if let Err(e) = &tools {
@@ -61,6 +66,8 @@ impl AppState {
                 folder_errors: Mutex::new(vec![None; n]),
                 startup_errors,
                 stream: Mutex::new(None),
+                audio_dir,
+                mixer: Default::default(),
             },
             rescan_rx,
         ))

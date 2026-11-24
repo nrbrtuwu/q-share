@@ -99,28 +99,34 @@ fn ms(t: std::io::Result<std::time::SystemTime>) -> Option<i64> {
     t.ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as i64)
 }
 
-/// Everything the Properties window shows. Reads metadata now if the
-/// background prober has not reached this clip yet.
+/// The clip's row, with metadata read now if the prober has not reached it yet.
+pub async fn ensure_probed(app: &AppHandle, id: i64) -> Result<ClipRow, String> {
+    let row = get_row(app, id)?;
+    let state = app.state::<AppState>();
+    if row.state == ClipState::Probed {
+        return Ok(row);
+    }
+    if let Ok(tools) = &state.tools {
+        match probe::probe(&tools.ffprobe, std::path::Path::new(&row.path)).await {
+            Ok(info) if info.video_codec.is_some() => {
+                let _ = state.db.lock().unwrap().set_probe(id, row.size, row.mtime, &info);
+            }
+            Ok(_) => {
+                let _ = state.db.lock().unwrap().set_error(id, row.size, row.mtime, "No video stream in this file.");
+            }
+            Err(e) => {
+                let _ = state.db.lock().unwrap().set_error(id, row.size, row.mtime, &e.to_string());
+            }
+        }
+        return get_row(app, id);
+    }
+    Ok(row)
+}
+
+/// Everything the Properties window shows.
 #[tauri::command]
 pub async fn clip_properties(app: AppHandle, id: i64) -> Result<Properties, String> {
-    let mut row = get_row(&app, id)?;
-    let state = app.state::<AppState>();
-    if row.state != ClipState::Probed {
-        if let Ok(tools) = &state.tools {
-            match probe::probe(&tools.ffprobe, std::path::Path::new(&row.path)).await {
-                Ok(info) if info.video_codec.is_some() => {
-                    let _ = state.db.lock().unwrap().set_probe(id, row.size, row.mtime, &info);
-                }
-                Ok(_) => {
-                    let _ = state.db.lock().unwrap().set_error(id, row.size, row.mtime, "No video stream in this file.");
-                }
-                Err(e) => {
-                    let _ = state.db.lock().unwrap().set_error(id, row.size, row.mtime, &e.to_string());
-                }
-            }
-            row = get_row(&app, id)?;
-        }
-    }
+    let row = ensure_probed(&app, id).await?;
     let meta = tokio::fs::metadata(&row.path).await.map_err(|e| format!("Cannot read {}: {e}", row.path))?;
     Ok(Properties { created: ms(meta.created()), accessed: ms(meta.accessed()), row })
 }
