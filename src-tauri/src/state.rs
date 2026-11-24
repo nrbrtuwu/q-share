@@ -37,8 +37,10 @@ impl AppState {
         };
         let data = config::data_dir()?;
         let db = Db::open(&data.join("cache.sqlite3"))?;
-        let thumbs_dir = data.join("thumbs");
+        // Thumbnail size is part of the folder name; drop folders from older sizes.
+        let thumbs_dir = data.join(format!("thumbs-{}", crate::prober::THUMB_WIDTH));
         std::fs::create_dir_all(&thumbs_dir)?;
+        let _ = std::fs::remove_dir_all(data.join("thumbs"));
         let tools = Tools::locate(settings.tools.ffmpeg.as_deref(), settings.tools.ffprobe.as_deref())
             .map_err(|e| e.to_string());
         if let Err(e) = &tools {

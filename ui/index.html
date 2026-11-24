@@ -7,25 +7,56 @@
 <script src="app.js" defer></script>
 </head>
 <body>
-<header class="toolbar">
-  <input id="search" type="search" placeholder="Search name or game" spellcheck="false" autocomplete="off">
-  <button id="rescan" type="button">Rescan</button>
-</header>
-<main>
-  <section class="list" aria-label="Clips">
-    <div id="viewport" class="viewport" tabindex="0">
-      <div id="thead" class="thead" role="row"></div>
-      <div id="spacer" class="spacer"></div>
+
+<!-- Main window: File Explorer style, Large icons view. -->
+<div id="explorer" class="explorer" hidden>
+  <header class="addressbar">
+    <button id="refresh" class="iconbtn" type="button" title="Refresh (F5)" aria-label="Refresh">
+      <svg viewBox="0 0 16 16"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>
+    </button>
+    <div class="address" id="address"></div>
+    <label class="searchbox">
+      <input id="search" type="search" spellcheck="false" autocomplete="off">
+      <svg viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l4 4"/></svg>
+    </label>
+  </header>
+  <div class="cmdbar">
+    <button id="sort-btn" class="cmd" type="button">
+      <svg viewBox="0 0 16 16"><path d="M4 2v12M1.5 11.5L4 14l2.5-2.5M9 4h6M9 8h4.5M9 12h3"/></svg>
+      <span>Sort</span>
+      <svg class="chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>
+    </button>
+    <button id="props-btn" class="cmd" type="button" disabled>
+      <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7v4.5M8 4.6v.1"/></svg>
+      <span>Properties</span>
+    </button>
+  </div>
+  <main>
+    <nav class="navpane" id="navpane" aria-label="Clip folders"></nav>
+    <section id="content" class="content" tabindex="0" aria-label="Clips">
+      <div id="grid" class="grid"></div>
       <p id="empty" class="empty" hidden></p>
-    </div>
-  </section>
-  <aside class="side">
-    <div id="details" class="details"><p class="muted">No clip selected.</p></div>
-  </aside>
-</main>
-<footer class="status">
-  <span id="status-left"></span>
-  <span id="status-right"></span>
-</footer>
+    </section>
+  </main>
+  <footer class="statusbar">
+    <span id="status-count"></span>
+    <span id="status-sel"></span>
+    <span id="status-work" class="grow"></span>
+  </footer>
+</div>
+
+<!-- Properties window: same files, opened with ?props=<id>. -->
+<div id="props" class="props" hidden>
+  <div class="tabs" role="tablist">
+    <button class="tab sel" data-tab="general" role="tab" type="button">General</button>
+    <button class="tab" data-tab="details" role="tab" type="button">Details</button>
+  </div>
+  <div class="tabpage" id="props-body"></div>
+  <div class="dialog-buttons">
+    <button id="props-ok" class="primary" type="button">OK</button>
+  </div>
+</div>
+
+<div id="menu" class="menu" role="menu" hidden></div>
 </body>
 </html>

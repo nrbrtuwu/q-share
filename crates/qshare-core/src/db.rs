@@ -152,6 +152,11 @@ impl Db {
             conn.execute_batch(SCHEMA_V1).map_err(db_err)?;
             conn.pragma_update(None, "user_version", 1).map_err(db_err)?;
         }
+        if version < 2 {
+            // v2: larger thumbnails for the icon grid; make them again.
+            conn.execute("UPDATE clips SET thumb = NULL", []).map_err(db_err)?;
+            conn.pragma_update(None, "user_version", 2).map_err(db_err)?;
+        }
         Ok(Db { conn })
     }
 

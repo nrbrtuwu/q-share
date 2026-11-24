@@ -13,8 +13,8 @@ use crate::library::{enqueue_work, ClipsEvent};
 use crate::state::AppState;
 
 const WORKERS: usize = 3;
-/// Thumbnails are stored at 2x the 96 px column for sharp HiDPI display.
-const THUMB_WIDTH: u32 = 192;
+/// Tiles show thumbnails 176 px wide; 320 px stays sharp up to 180 % scaling.
+pub const THUMB_WIDTH: u32 = 320;
 
 #[derive(Default)]
 struct Inner {
