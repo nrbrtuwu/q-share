@@ -61,6 +61,20 @@ pub struct ClipRow {
     pub thumb_failed: bool,
 }
 
+/// One entry in the share history.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ShareEntry {
+    pub hash: String,
+    pub clip_path: String,
+    pub clip_name: String,
+    pub title: String,
+    pub url: String,
+    /// Unix seconds; 0 = never expires.
+    pub expire: i64,
+    /// Unix seconds.
+    pub created: i64,
+}
+
 #[derive(Debug, Default)]
 pub struct SyncResult {
     pub changed: Vec<ClipRow>,
@@ -156,6 +170,23 @@ impl Db {
             // v2: larger thumbnails for the icon grid; make them again.
             conn.execute("UPDATE clips SET thumb = NULL", []).map_err(db_err)?;
             conn.pragma_update(None, "user_version", 2).map_err(db_err)?;
+        }
+        if version < 3 {
+            // v3: share history.
+            conn.execute_batch(
+                "CREATE TABLE shares (
+                    hash      TEXT PRIMARY KEY,
+                    clip_path TEXT NOT NULL,
+                    clip_name TEXT NOT NULL,
+                    title     TEXT NOT NULL,
+                    url       TEXT NOT NULL,
+                    expire    INTEGER NOT NULL,
+                    created   INTEGER NOT NULL
+                );
+                CREATE INDEX shares_clip ON shares(clip_path);",
+            )
+            .map_err(db_err)?;
+            conn.pragma_update(None, "user_version", 3).map_err(db_err)?;
         }
         Ok(Db { conn })
     }
@@ -306,6 +337,50 @@ impl Db {
         Ok(n > 0)
     }
 
+    /// Add or refresh a share in the history.
+    pub fn upsert_share(&self, s: &ShareEntry) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO shares (hash, clip_path, clip_name, title, url, expire, created)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(hash) DO UPDATE SET clip_path = ?2, clip_name = ?3, title = ?4, url = ?5, expire = ?6",
+                params![s.hash, s.clip_path, s.clip_name, s.title, s.url, s.expire, s.created],
+            )
+            .map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Share history, newest first.
+    pub fn shares(&self) -> Result<Vec<ShareEntry>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT hash, clip_path, clip_name, title, url, expire, created FROM shares ORDER BY created DESC")
+            .map_err(db_err)?;
+        let rows = st
+            .query_map([], |r| {
+                Ok(ShareEntry {
+                    hash: r.get(0)?,
+                    clip_path: r.get(1)?,
+                    clip_name: r.get(2)?,
+                    title: r.get(3)?,
+                    url: r.get(4)?,
+                    expire: r.get(5)?,
+                    created: r.get(6)?,
+                })
+            })
+            .map_err(db_err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(db_err)
+    }
+
+    pub fn share(&self, hash: &str) -> Result<Option<ShareEntry>> {
+        Ok(self.shares()?.into_iter().find(|s| s.hash == hash))
+    }
+
+    pub fn delete_share(&self, hash: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM shares WHERE hash = ?1", [hash]).map_err(db_err)?;
+        Ok(())
+    }
+
     /// Record a thumbnail path, or "" when generation failed.
     pub fn set_thumb(&self, id: i64, mtime: i64, thumb: &str) -> Result<bool> {
         let n = self
@@ -413,6 +488,30 @@ mod tests {
         let gone = db.retain_roots(&["A".to_string()]).unwrap();
         assert_eq!(gone.len(), 1);
         assert_eq!(db.all().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn keeps_share_history() {
+        let db = Db::open_in_memory().unwrap();
+        let mut e = ShareEntry {
+            hash: "h1".into(),
+            clip_path: r"Y:\C\a.mp4".into(),
+            clip_name: "a.mp4".into(),
+            title: "Clip · 2026-11-18 20:41".into(),
+            url: "https://x/api/public/dl/h1/clip.mp4?inline=true".into(),
+            expire: 100,
+            created: 10,
+        };
+        db.upsert_share(&e).unwrap();
+        e.expire = 200;
+        db.upsert_share(&e).unwrap(); // same hash: updated, not duplicated
+        db.upsert_share(&ShareEntry { hash: "h2".into(), created: 20, ..e.clone() }).unwrap();
+        let all = db.shares().unwrap();
+        assert_eq!(all.iter().map(|s| s.hash.as_str()).collect::<Vec<_>>(), vec!["h2", "h1"]);
+        assert_eq!(db.share("h1").unwrap().unwrap().expire, 200);
+        db.delete_share("h1").unwrap();
+        assert_eq!(db.shares().unwrap().len(), 1);
+        assert!(db.share("h1").unwrap().is_none());
     }
 
     #[test]

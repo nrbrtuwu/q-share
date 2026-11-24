@@ -17,6 +17,9 @@
     <button id="nav-search" class="railbtn" type="button" title="Search (Ctrl+F)">
       <svg viewBox="0 0 16 16"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l4 4"/></svg>
     </button>
+    <button id="nav-shares" class="railbtn" type="button" title="Shared links">
+      <svg viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.8 2.8 0 0 1 4 4L11 8.5M9 11.5l-1.2 1.2a2.8 2.8 0 0 1-4-4L5 7.5"/></svg>
+    </button>
     <div class="rail-gap"></div>
     <button id="nav-settings" class="railbtn" type="button" title="Settings">
       <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M6.8 1.5h2.4l.4 1.7 1.2.5 1.5-.9 1.7 1.7-.9 1.5.5 1.2 1.7.4v2.4l-1.7.4-.5 1.2.9 1.5-1.7 1.7-1.5-.9-1.2.5-.4 1.7H6.8l-.4-1.7-1.2-.5-1.5.9-1.7-1.7.9-1.5-.5-1.2-1.7-.4V6.8l1.7-.4.5-1.2-.9-1.5 1.7-1.7 1.5.9 1.2-.5z"/></svg>
@@ -32,7 +35,6 @@
       <div id="grid" class="grid"></div>
       <p id="empty" class="empty" hidden></p>
     </div>
-    <div id="note" class="note" hidden></div>
   </section>
 
   <section id="page-player" class="page player" hidden>
@@ -42,6 +44,11 @@
       </button>
       <span id="pl-title" class="pl-title"></span>
       <span id="pl-audio" class="pl-audio"></span>
+      <span class="grow"></span>
+      <button id="pl-share" class="cmd" type="button" title="Share link (Ctrl+Shift+C)">
+        <svg viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.8 2.8 0 0 1 4 4L11 8.5M9 11.5l-1.2 1.2a2.8 2.8 0 0 1-4-4L5 7.5"/></svg>
+        <span>Share link</span>
+      </button>
     </div>
     <div id="pl-stage" class="pl-stage">
       <video id="video" preload="auto" playsinline></video>
@@ -67,6 +74,14 @@
           <svg class="i-unfull" viewBox="0 0 16 16"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg>
         </button>
       </div>
+    </div>
+  </section>
+
+  <section id="page-shares" class="page shares" hidden>
+    <div class="shares-inner">
+      <h1>Shared links</h1>
+      <div id="share-list" class="share-list"></div>
+      <p id="shares-empty" class="muted" hidden>Nothing shared yet. Right-click a clip and choose Share link.</p>
     </div>
   </section>
 
@@ -162,6 +177,7 @@
   </div>
 </div>
 
+<div id="note" class="note" hidden></div>
 <div id="menu" class="menu" role="menu" hidden></div>
 </body>
 </html>

@@ -23,6 +23,8 @@ pub struct Bootstrap {
     thumbnails: bool,
     rows: Vec<ClipRow>,
     errors: Vec<String>,
+    /// Startup File Browser check result, if it already failed.
+    server_error: Option<String>,
 }
 
 #[tauri::command]
@@ -40,7 +42,13 @@ pub fn bootstrap(state: State<'_, AppState>) -> Result<Bootstrap, String> {
             error: errs.get(i).cloned().flatten(),
         })
         .collect();
-    Ok(Bootstrap { folders, thumbnails: state.settings.ui.thumbnails, rows, errors: state.startup_errors.clone() })
+    Ok(Bootstrap {
+        folders,
+        thumbnails: state.settings.ui.thumbnails,
+        rows,
+        errors: state.startup_errors.clone(),
+        server_error: state.server_error.lock().unwrap().clone(),
+    })
 }
 
 /// Tiles currently on screen; the prober handles these first.

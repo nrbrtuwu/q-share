@@ -28,6 +28,10 @@ pub struct AppState {
     /// Cached audio mixes (multi-track playback).
     pub audio_dir: PathBuf,
     pub mixer: crate::audio::Mixer,
+    /// File Browser client, created on first share.
+    pub client: Mutex<Option<std::sync::Arc<qshare_core::server::filebrowser::FileBrowserClient>>>,
+    /// Result of the startup server check, if it failed.
+    pub server_error: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -68,6 +72,8 @@ impl AppState {
                 stream: Mutex::new(None),
                 audio_dir,
                 mixer: Default::default(),
+                client: Mutex::new(None),
+                server_error: Mutex::new(None),
             },
             rescan_rx,
         ))

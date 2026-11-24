@@ -20,6 +20,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 tauri = { version = "2", features = [] }
 tauri-build = { version = "2", features = [] }
 tauri-plugin-window-state = "2"
+tauri-plugin-clipboard-manager = "2"
 windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
 percent-encoding = "2"
 reqwest = { version = "0.12", features = ["json"] }

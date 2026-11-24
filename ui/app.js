@@ -23,6 +23,7 @@ const ICONS = {
   info: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7v4.5M8 4.6v.1"/></svg>',
   check: '<svg viewBox="0 0 16 16"><path d="M3 8.5l3 3 7-7"/></svg>',
   dot: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.5" style="fill:currentColor"/></svg>',
+  link: '<svg viewBox="0 0 16 16"><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.8 2.8 0 0 1 4 4L11 8.5M9 11.5l-1.2 1.2a2.8 2.8 0 0 1-4-4L5 7.5"/></svg>',
 };
 
 const CODECS = { h264: "H.264", hevc: "HEVC (H.265)", av1: "AV1", vp9: "VP9", vp8: "VP8", aac: "AAC", opus: "Opus", mp3: "MP3", mpeg4: "MPEG-4" };
@@ -202,14 +203,15 @@ function layout() {
 }
 
 function tileKey(r) {
-  return [r.name, r.thumb, r.state, r.mtime].join("|");
+  return [r.name, r.thumb, r.state, r.mtime, sharedPaths.has(r.path)].join("|");
 }
 
 function tileHtml(r) {
   const pic = thumbnails && r.thumb
     ? `<img src="http://thumb.localhost/${r.id}?v=${r.mtime}" alt="" draggable="false" loading="lazy">`
     : ICONS.video;
-  return `<div class="pic">${pic}</div><div class="name">${esc(r.name)}</div>`;
+  const badge = sharedPaths.has(r.path) ? `<span class="badge" title="Shared">${ICONS.link}</span>` : "";
+  return `<div class="pic">${pic}${badge}</div><div class="name">${esc(r.name)}</div>`;
 }
 
 function renderTiles(force) {
@@ -327,9 +329,10 @@ function clipMenu(id, x, y) {
   openMenu(
     [
       { label: "Play", icon: ICONS.video, key: "Enter", bold: true, run: () => openPlayer(id) },
+      { label: "Share link", icon: ICONS.link, key: "Ctrl+Shift+C", run: () => shareClip(id) },
       "-",
       { label: "Open file location", icon: ICONS.openFolder, run: () => invoke("reveal", { id }).catch(showError) },
-      { label: "Copy as path", icon: ICONS.copy, key: "Ctrl+Shift+C", run: () => copyPath(id) },
+      { label: "Copy as path", icon: ICONS.copy, run: () => copyPath(id) },
       "-",
       { label: "Properties", icon: ICONS.info, key: "Alt+Enter", run: () => openProperties(id) },
     ],
@@ -386,13 +389,14 @@ function renderEmpty() {
 
 let noteText = "";
 let noteTimer = 0;
+let serverError = null;
 
 function renderNote() {
   const el = $("note");
-  const problems = [...startupErrors, ...folders.filter((f) => f.error).map((f) => f.error)];
+  const problems = [...startupErrors, ...(serverError ? [serverError] : []), ...folders.filter((f) => f.error).map((f) => f.error)];
   const text = noteText || (problems.length ? `Error: ${problems[0]}` : "");
   el.textContent = text;
-  el.hidden = !text || page !== "clips";
+  el.hidden = !text || page === "settings";
 }
 
 function flash(text, ms = 2500) {
@@ -414,11 +418,15 @@ function showPage(p) {
   $("page-clips").hidden = p !== "clips";
   $("page-player").hidden = p !== "player";
   $("page-settings").hidden = p !== "settings";
+  $("page-shares").hidden = p !== "shares";
   $("nav-clips").classList.toggle("sel", p === "clips" || p === "player");
+  $("nav-shares").classList.toggle("sel", p === "shares");
   $("nav-settings").classList.toggle("sel", p === "settings");
   closeMenu();
-  if (p === "clips") { layout(); content.focus({ preventScroll: true }); renderNote(); }
+  renderNote();
+  if (p === "clips") { layout(); content.focus({ preventScroll: true }); }
   if (p === "settings") loadSettings();
+  if (p === "shares") loadShares();
 }
 
 function openSearch() {
@@ -441,6 +449,106 @@ function closeSearch() {
 
 $("nav-clips").addEventListener("click", () => showPage("clips"));
 $("nav-settings").addEventListener("click", () => showPage("settings"));
+$("nav-shares").addEventListener("click", () => showPage("shares"));
+
+// ---------- sharing ----------
+
+let shares = [];               // history from Rust, newest first
+let sharedPaths = new Set();   // clip paths with a link that still works
+let sharing = false;
+
+const nowSec = () => Math.floor(Date.now() / 1000);
+const isActive = (s) => s.expire === 0 || s.expire > nowSec();
+
+function fmtExpiry(s) {
+  if (s.expire === 0) return "Never expires";
+  const left = s.expire - nowSec();
+  if (left <= 0) return "Expired";
+  // Round, so a fresh 7-day link reads "7 days", not "6 days".
+  if (left >= 36 * 3600) {
+    const days = Math.round(left / 86400);
+    return `Expires in ${days} days`;
+  }
+  const hours = Math.max(1, Math.round(left / 3600));
+  return `Expires in ${hours} hour${hours === 1 ? "" : "s"}`;
+}
+
+async function shareClip(id) {
+  const r = rows.get(id);
+  if (!r || sharing) return;
+  sharing = true;
+  flash(`Sharing ${r.name}…`, 20000);
+  try {
+    const res = await invoke("share_clip", { id });
+    const msg = `${res.reused ? "Link copied (already shared)" : "Link copied"} · ${fmtExpiry(res)}`;
+    flash(res.warning ? `${msg}. Note: ${res.warning}` : msg, res.warning ? 8000 : 3500);
+  } catch (e) {
+    showError(e);
+  } finally {
+    sharing = false;
+  }
+}
+
+async function loadShares() {
+  try {
+    shares = await invoke("list_shares");
+  } catch (e) {
+    showError(e);
+    return;
+  }
+  sharedPaths = new Set(shares.filter(isActive).map((s) => s.clip_path));
+  renderTiles(true);
+  renderShares();
+}
+
+function renderShares() {
+  if (page !== "shares") return;
+  const list = $("share-list");
+  $("shares-empty").hidden = shares.length > 0;
+  const byPath = new Map([...rows.values()].map((r) => [r.path, r]));
+  list.innerHTML = shares
+    .map((s) => {
+      const r = byPath.get(s.clip_path);
+      const pic = r && r.thumb && thumbnails ? `<img src="http://thumb.localhost/${r.id}?v=${r.mtime}" alt="">` : ICONS.video;
+      const active = isActive(s);
+      const shared = new Date(s.created * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+      return (
+        `<div class="share-row${active ? "" : " expired"}" data-hash="${esc(s.hash)}">` +
+        `<div class="pic">${pic}</div>` +
+        `<div class="info"><div class="title">${esc(s.clip_name)}</div>` +
+        `<div class="sub">Shared ${esc(shared)} · ${esc(fmtExpiry(s))}${r ? "" : " · clip no longer in folder"}</div></div>` +
+        (active ? `<button class="cmd" data-act="copy" type="button">${ICONS.copy}<span>Copy link</span></button>` : "") +
+        `<button class="cmd danger" data-act="revoke" type="button">${active ? "Revoke" : "Remove"}</button>` +
+        "</div>"
+      );
+    })
+    .join("");
+}
+
+$("share-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const hash = btn.closest(".share-row").dataset.hash;
+  if (btn.dataset.act === "copy") {
+    invoke("copy_share", { hash }).then(() => flash("Link copied")).catch(showError);
+    return;
+  }
+  // Revoking stops the link for everyone: ask once, inline.
+  if (!btn.classList.contains("confirm")) {
+    btn.classList.add("confirm");
+    btn.textContent = "Click to confirm";
+    setTimeout(() => { if (btn.isConnected) { btn.classList.remove("confirm"); renderShares(); } }, 3000);
+    return;
+  }
+  btn.disabled = true;
+  try {
+    await invoke("revoke_share", { hash });
+    flash("Link revoked");
+  } catch (err) {
+    showError(err);
+    renderShares();
+  }
+});
 $("nav-search").addEventListener("click", () => ($("searchbar").hidden ? openSearch() : closeSearch()));
 
 let searchTimer = 0;
@@ -822,6 +930,7 @@ $("pl-play").addEventListener("click", togglePlay);
 $("pl-mute").addEventListener("click", toggleMute);
 $("pl-full").addEventListener("click", toggleFullscreen);
 $("pl-back").addEventListener("click", closePlayer);
+$("pl-share").addEventListener("click", () => { if (playingId != null) shareClip(playingId); });
 video.addEventListener("click", togglePlay);
 video.addEventListener("dblclick", toggleFullscreen);
 loadVolume();
@@ -864,12 +973,16 @@ function onPlayerKey(e) {
 function onMainKey(e) {
   const k = e.key;
   if (e.ctrlKey && !e.shiftKey && k.toLowerCase() === "f") { e.preventDefault(); openSearch(); return; }
+  if (e.ctrlKey && e.shiftKey && k.toLowerCase() === "c") {
+    const id = page === "player" ? playingId : page === "clips" ? selectedId : null;
+    if (id != null) { e.preventDefault(); shareClip(id); }
+    return;
+  }
   if (page === "player") { onPlayerKey(e); return; }
   if (page !== "clips") return;
   const inSearch = document.activeElement === searchEl;
   if (k === "F5") { e.preventDefault(); refresh(); return; }
   if (e.altKey && k === "Enter") { e.preventDefault(); if (selectedId != null) openProperties(selectedId); return; }
-  if (e.ctrlKey && e.shiftKey && k.toLowerCase() === "c" && selectedId != null) { e.preventDefault(); copyPath(selectedId); return; }
   if ((k === "ContextMenu" || (e.shiftKey && k === "F10")) && selectedId != null) {
     e.preventDefault();
     const el = rendered.get(selectedId)?.el;
@@ -908,6 +1021,12 @@ async function mainWindow() {
     for (const id of e.payload.removed) rows.delete(id);
     scheduleRebuild();
   });
+  await listen("shares", () => loadShares());
+  await listen("server", (e) => {
+    // Startup check of File Browser (version, login, permissions).
+    serverError = e.payload || null;
+    renderNote();
+  });
   await listen("folder", (e) => {
     if (folders[e.payload.index]) folders[e.payload.index].error = e.payload.error;
     renderEmpty();
@@ -916,9 +1035,11 @@ async function mainWindow() {
   const boot = await invoke("bootstrap");
   folders = boot.folders;
   startupErrors = boot.errors;
+  serverError = serverError || boot.server_error;
   thumbnails = boot.thumbnails;
   for (const r of boot.rows) rows.set(r.id, r);
   rebuildView();
+  loadShares();
   if (!folders.length) showPage("settings");
   else content.focus();
 }

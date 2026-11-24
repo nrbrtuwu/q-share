@@ -7,6 +7,7 @@ mod library;
 mod prober;
 mod protocol;
 mod settings;
+mod sharing;
 mod state;
 mod stream;
 
@@ -19,6 +20,7 @@ fn main() {
                 .with_denylist(&[commands::PROPERTIES_LABEL])
                 .build(),
         )
+        .plugin(tauri_plugin_clipboard_manager::init())
         .register_asynchronous_uri_scheme_protocol("thumb", protocol::thumb)
         .register_asynchronous_uri_scheme_protocol("clip", protocol::clip)
         .register_asynchronous_uri_scheme_protocol("audio", audio::protocol)
@@ -27,6 +29,7 @@ fn main() {
             app.manage(state);
             library::start(app.handle().clone(), rescan_rx);
             prober::start(app.handle().clone());
+            sharing::startup_check(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -41,7 +44,11 @@ fn main() {
             settings::get_settings,
             settings::test_connection,
             settings::detect_folder,
-            settings::save_settings
+            settings::save_settings,
+            sharing::share_clip,
+            sharing::list_shares,
+            sharing::copy_share,
+            sharing::revoke_share
         ])
         .run(tauri::generate_context!())
         .expect("q-share failed to start");
