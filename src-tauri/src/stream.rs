@@ -41,9 +41,20 @@ pub struct ClipStream {
     prefetch: Arc<Semaphore>,
     /// Where each active read position expects to continue (byte offsets).
     cursors: Mutex<VecDeque<u64>>,
+    /// Only the clip being played reads ahead; on a slow link, read-ahead
+    /// for a clip that was left would take bandwidth from the current one.
+    active: std::sync::atomic::AtomicBool,
 }
 
 impl ClipStream {
+    pub fn set_active(&self, on: bool) {
+        self.active.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn is_active(&self) -> bool {
+        self.active.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn open(id: i64, path: PathBuf) -> std::io::Result<Arc<Self>> {
         let file = std::fs::File::open(&path)?;
         let len = file.metadata()?.len();
@@ -57,6 +68,7 @@ impl ClipStream {
             handles: Mutex::new(vec![file]),
             prefetch: Arc::new(Semaphore::new(PREFETCH_PARALLEL)),
             cursors: Mutex::new(VecDeque::new()),
+            active: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 
@@ -135,6 +147,67 @@ impl ClipStream {
         }
     }
 
+    /// Fetch what the player needs first: the start of the file and, for
+    /// MP4/MOV, the `moov` index (OBS writes it at the end). Called when a
+    /// clip is selected, so opening it needs no network round trips.
+    pub async fn warm(self: &Arc<Self>) {
+        let first = self.block(0);
+        let me = self.clone();
+        let moov = tokio::task::spawn_blocking(move || me.find_moov()).await.ok().flatten();
+        let _ = first.await;
+        if let Some((offset, size)) = moov {
+            let size = size.min(8 << 20); // a huge index is not worth prefetching whole
+            let (b0, b1) = (offset / BLOCK, (offset + size).saturating_sub(1) / BLOCK);
+            let mut b = b0;
+            while b <= b1 {
+                let n = (b1 - b + 1).min(RUN);
+                if !(b..b + n).all(|x| self.is_ready(x)) {
+                    self.read_run(b, n).await;
+                }
+                b += n;
+            }
+        }
+    }
+
+    /// Offset and size of the top-level `moov` box, reading only box headers.
+    fn find_moov(&self) -> Option<(u64, u64)> {
+        let f = match self.handles.lock().unwrap().pop() {
+            Some(f) => f,
+            None => std::fs::File::open(&self.path).ok()?,
+        };
+        let mut pos = 0u64;
+        let mut found = None;
+        for _ in 0..64 {
+            if pos + 8 > self.len {
+                break;
+            }
+            let mut hdr = [0u8; 16];
+            let n = if pos + 16 <= self.len { 16 } else { 8 };
+            if read_exact_at(&f, &mut hdr[..n], pos).is_err() {
+                break;
+            }
+            let mut size = u32::from_be_bytes(hdr[0..4].try_into().ok()?) as u64;
+            if size == 1 && n == 16 {
+                size = u64::from_be_bytes(hdr[8..16].try_into().ok()?);
+            } else if size == 0 {
+                size = self.len - pos;
+            }
+            if size < 8 {
+                break;
+            }
+            if &hdr[4..8] == b"moov" {
+                found = Some((pos, size));
+                break;
+            }
+            pos = pos.saturating_add(size);
+        }
+        let mut hs = self.handles.lock().unwrap();
+        if hs.len() < MAX_HANDLES {
+            hs.push(f);
+        }
+        found
+    }
+
     /// Bytes for a request starting at `start` (at most to `end`, inclusive):
     /// waits for the first block, then adds following blocks that are already
     /// cached, up to `max` bytes. Few large responses keep WebView2's
@@ -200,8 +273,8 @@ impl ClipStream {
             let (first, me, sem) = (nb, self.clone(), self.prefetch.clone());
             tauri::async_runtime::spawn(async move {
                 if let Ok(_permit) = sem.acquire().await {
-                    // Skip read-ahead for a position the player has left.
-                    if me.wanted(first) {
+                    // Skip read-ahead for a clip or position the player has left.
+                    if me.is_active() && me.wanted(first) {
                         me.read_run(first, count).await;
                     }
                 }

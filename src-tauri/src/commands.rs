@@ -72,6 +72,19 @@ fn get_row(app: &AppHandle, id: i64) -> Result<ClipRow, String> {
         .ok_or_else(|| "This clip is no longer in the folder.".to_string())
 }
 
+/// Prefetch the start and the index of a clip the user selected, so the
+/// player can show it without waiting for the network.
+#[tauri::command]
+pub fn warm_clip(app: AppHandle, id: i64) -> Result<(), String> {
+    let row = get_row(&app, id)?;
+    let stream = app
+        .state::<AppState>()
+        .stream_for(id, &row.path, row.size as u64)
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn(async move { stream.warm().await });
+    Ok(())
+}
+
 /// Keyframe times (seconds) for fast seeking; None for files without an MP4 index.
 #[tauri::command]
 pub async fn keyframes(app: AppHandle, id: i64) -> Result<Option<Vec<f64>>, String> {

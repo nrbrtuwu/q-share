@@ -274,10 +274,16 @@ new ResizeObserver(() => { if (page === "clips") layout(); }).observe(content);
 
 // ---------- selection ----------
 
+let warmTimer = 0;
 function select(id, scroll) {
   selectedId = id;
   for (const [rid, item] of rendered) item.el.classList.toggle("sel", rid === id);
   if (scroll) scrollToSelected();
+  // Fetch the start and index of the selected clip so it opens instantly.
+  clearTimeout(warmTimer);
+  if (id != null && page === "clips") {
+    warmTimer = setTimeout(() => { if (selectedId === id) invoke("warm_clip", { id }).catch(() => {}); }, 120);
+  }
 }
 
 function scrollToSelected() {
@@ -688,7 +694,9 @@ function openPlayer(id) {
   $("pl-time").textContent = `0:00 / ${fmtClock(r.duration)}`;
   keyframes = null;
   invoke("keyframes", { id }).then((k) => { if (playingId === id) keyframes = k; }).catch(() => {});
-  loadAudio(id);
+  // Show the thumbnail at once; it stays until the first frame is decoded.
+  video.poster = thumbnails && r.thumb ? `http://thumb.localhost/${r.id}?v=${r.mtime}` : "";
+  scheduleAudio(id);
   video.src = `http://clip.localhost/${id}?v=${r.mtime}`;
   video.play().catch(() => {});
   video.focus({ preventScroll: true });
@@ -702,6 +710,7 @@ function stopPlayer() {
   mix.removeAttribute("src");
   mix.load();
   setAudioMode("native");
+  invoke("cancel_audio").catch(() => {});
   playingId = null;
   if (document.body.classList.contains("fullscreen")) setFullscreen(false);
 }
@@ -873,6 +882,24 @@ function describeTracks(info) {
   return `Audio tracks ${info.playing.join(", ")} of ${info.track_count}`;
 }
 
+// Mixing reads the whole clip over the network, so start it only once the
+// video is playing; it would otherwise slow down the first frame.
+function scheduleAudio(id) {
+  setAudioMode("native");
+  mix.pause();
+  mix.removeAttribute("src");
+  $("pl-audio").textContent = "";
+  let started = false;
+  const go = () => {
+    if (started || playingId !== id) return;
+    started = true;
+    clearTimeout(timer);
+    loadAudio(id);
+  };
+  const timer = setTimeout(go, 2500);
+  video.addEventListener("playing", go, { once: true });
+}
+
 function loadAudio(id) {
   setAudioMode("native");
   mix.pause();
@@ -898,7 +925,7 @@ function loadAudio(id) {
     })
     .catch((e) => {
       // Keep playing track 1 and say why the mix is missing.
-      if (playingId === id) $("pl-audio").textContent = errorText(e);
+      if (playingId === id && String(e) !== "cancelled") $("pl-audio").textContent = errorText(e);
     });
   // Mixing reads the whole clip over the network; show that it is happening.
   setTimeout(() => {

@@ -1,16 +1,16 @@
 //! Multi-track audio for the player: mix the tracks chosen in settings into a
 //! small cached AAC file, served by `audio://` (http://audio.localhost/{key}).
 
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use qshare_core::media::audio::{self, AudioPlan};
 use qshare_core::range::{parse_range, RangeReq};
 use serde::Serialize;
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
-use tokio::sync::OnceCell;
+
+/// Error text for a mix that was stopped because another clip was opened.
+const CANCELLED: &str = "cancelled";
 
 use crate::commands::ensure_probed;
 use crate::state::AppState;
@@ -18,11 +18,32 @@ use crate::state::AppState;
 /// Mixed tracks are small (about 1.4 MB per minute); keep up to 1 GB.
 const CACHE_LIMIT: u64 = 1 << 30;
 
-type MixCell = Arc<OnceCell<Result<PathBuf, String>>>;
-
+/// At most one mix runs at a time. It reads the whole clip over the network,
+/// so a mix for a clip that is no longer open is cancelled (ffmpeg killed)
+/// instead of taking bandwidth from the clip being watched.
 #[derive(Default)]
 pub struct Mixer {
-    jobs: tokio::sync::Mutex<HashMap<String, MixCell>>,
+    current: std::sync::Mutex<Option<(String, tokio::task::AbortHandle)>>,
+}
+
+impl Mixer {
+    fn cancel(&self) {
+        if let Some((_, h)) = self.current.lock().unwrap().take() {
+            h.abort();
+        }
+    }
+
+    fn is_current(&self, key: &str) -> bool {
+        matches!(self.current.lock().unwrap().as_ref(), Some((k, _)) if k == key)
+    }
+}
+
+/// Player closed: stop any running mix and all read-ahead.
+#[tauri::command]
+pub fn cancel_audio(app: AppHandle) {
+    let state = app.state::<AppState>();
+    state.mixer.cancel();
+    state.stop_streams();
 }
 
 #[derive(Serialize)]
@@ -52,20 +73,33 @@ pub async fn prepare_audio(app: AppHandle, id: i64) -> Result<AudioInfo, String>
     let out = state.audio_dir.join(format!("{key}.m4a"));
 
     if !out.is_file() {
-        let cell = {
-            let mut jobs = state.mixer.jobs.lock().await;
-            jobs.entry(key.clone()).or_default().clone()
-        };
-        let (input, target, t) = (PathBuf::from(&row.path), out.clone(), tracks.clone());
-        let result = cell
-            .get_or_init(|| async move {
-                audio::mix(&tools.ffmpeg, &input, &t, &target).await.map(|_| target).map_err(|e| e.to_string())
-            })
-            .await
-            .clone();
-        state.mixer.jobs.lock().await.remove(&key);
-        result.map_err(|e| format!("Mixing audio tracks failed: {e}"))?;
-        prune(&state.audio_dir);
+        if state.mixer.is_current(&key) {
+            // Already mixing this clip: wait for that job.
+            while !out.is_file() {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                if !state.mixer.is_current(&key) && !out.is_file() {
+                    return Err(CANCELLED.into());
+                }
+            }
+        } else {
+            let (input, target, t) = (PathBuf::from(&row.path), out.clone(), tracks.clone());
+            let job = tokio::spawn(async move { audio::mix(&tools.ffmpeg, &input, &t, &target).await.map_err(|e| e.to_string()) });
+            if let Some((_, old)) = state.mixer.current.lock().unwrap().replace((key.clone(), job.abort_handle())) {
+                old.abort();
+            }
+            let result = job.await;
+            {
+                let mut cur = state.mixer.current.lock().unwrap();
+                if matches!(cur.as_ref(), Some((k, _)) if *k == key) {
+                    *cur = None;
+                }
+            }
+            match result {
+                Ok(Ok(())) => prune(&state.audio_dir),
+                Ok(Err(e)) => return Err(format!("Mixing audio tracks failed: {e}")),
+                Err(_) => return Err(CANCELLED.into()),
+            }
+        }
     }
     Ok(AudioInfo {
         mode: "mixed",

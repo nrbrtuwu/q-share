@@ -20,3 +20,6 @@ tauri.workspace = true
 tauri-plugin-window-state.workspace = true
 tauri-plugin-clipboard-manager.workspace = true
 tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

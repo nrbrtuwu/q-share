@@ -23,8 +23,8 @@ pub struct AppState {
     pub folder_errors: Mutex<Vec<Option<String>>>,
     /// Problems found at startup (settings, tools), shown in the status bar.
     pub startup_errors: Vec<String>,
-    /// The clip the player is reading, with its block cache.
-    pub stream: Mutex<Option<std::sync::Arc<crate::stream::ClipStream>>>,
+    /// Recently used clips with their block caches (player and warm-up).
+    pub streams: Mutex<std::collections::VecDeque<std::sync::Arc<crate::stream::ClipStream>>>,
     /// Cached audio mixes (multi-track playback).
     pub audio_dir: PathBuf,
     pub mixer: crate::audio::Mixer,
@@ -35,6 +35,40 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// The clip the player is reading: the only one allowed to read ahead.
+    pub fn playing_stream(&self, id: i64, path: &str, size: u64) -> std::io::Result<std::sync::Arc<crate::stream::ClipStream>> {
+        let s = self.stream_for(id, path, size)?;
+        for other in self.streams.lock().unwrap().iter() {
+            other.set_active(other.id == id);
+        }
+        Ok(s)
+    }
+
+    /// Stop all read-ahead (player closed).
+    pub fn stop_streams(&self) {
+        for s in self.streams.lock().unwrap().iter() {
+            s.set_active(false);
+        }
+    }
+
+    /// The block cache for a clip, reusing a recent one (up to 4 are kept).
+    pub fn stream_for(&self, id: i64, path: &str, size: u64) -> std::io::Result<std::sync::Arc<crate::stream::ClipStream>> {
+        let mut streams = self.streams.lock().unwrap();
+        if let Some(i) = streams.iter().position(|s| s.id == id) {
+            let s = streams.remove(i).expect("index valid");
+            if s.path.to_string_lossy() == path && s.len == size {
+                streams.push_back(s.clone());
+                return Ok(s);
+            }
+        }
+        let s = crate::stream::ClipStream::open(id, path.into())?;
+        streams.push_back(s.clone());
+        while streams.len() > 4 {
+            streams.pop_front();
+        }
+        Ok(s)
+    }
+
     pub fn init() -> Result<(Self, mpsc::UnboundedReceiver<RescanMsg>), Box<dyn std::error::Error>> {
         let mut startup_errors = Vec::new();
         let settings = match config::default_path().and_then(|p| Settings::load(&p)) {
@@ -69,7 +103,7 @@ impl AppState {
                 rescan_tx,
                 folder_errors: Mutex::new(vec![None; n]),
                 startup_errors,
-                stream: Mutex::new(None),
+                streams: Mutex::new(Default::default()),
                 audio_dir,
                 mixer: Default::default(),
                 client: Mutex::new(None),

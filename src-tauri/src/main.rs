@@ -3,6 +3,7 @@
 
 mod audio;
 mod commands;
+mod job;
 mod library;
 mod prober;
 mod protocol;
@@ -14,6 +15,7 @@ mod stream;
 use tauri::Manager;
 
 fn main() {
+    job::kill_children_on_exit();
     tauri::Builder::default()
         .plugin(
             tauri_plugin_window_state::Builder::default()
@@ -38,6 +40,8 @@ fn main() {
             commands::rescan,
             commands::reveal,
             commands::keyframes,
+            commands::warm_clip,
+            audio::cancel_audio,
             audio::prepare_audio,
             commands::clip_properties,
             commands::open_properties,

@@ -8,7 +8,7 @@ use tauri::http::{Request, Response, StatusCode};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
 use crate::state::AppState;
-use crate::stream::{ClipStream, BLOCK};
+use crate::stream::BLOCK;
 
 /// Largest response; long sequential reads arrive in few big pieces.
 const MAX_RESPONSE: u64 = 4 << 20;
@@ -50,18 +50,10 @@ async fn serve_clip<R: Runtime>(
         .flatten()
         .ok_or(StatusCode::NOT_FOUND)?;
     let t0 = std::time::Instant::now();
-    let stream = {
-        let state = app.state::<AppState>();
-        let mut slot = state.stream.lock().unwrap();
-        match slot.as_ref() {
-            Some(s) if s.id == id && s.path.to_string_lossy() == row.path && s.len == row.size as u64 => s.clone(),
-            _ => {
-                let s = ClipStream::open(id, row.path.clone().into()).map_err(|_| StatusCode::NOT_FOUND)?;
-                *slot = Some(s.clone());
-                s
-            }
-        }
-    };
+    let stream = app
+        .state::<AppState>()
+        .playing_stream(id, &row.path, row.size as u64)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
     let len = stream.len;
     let debug = std::env::var_os("QSHARE_DEBUG").is_some();
 

@@ -3163,6 +3163,7 @@ dependencies = [
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-window-state",
  "tokio",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
