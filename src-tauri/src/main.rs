@@ -54,7 +54,8 @@ fn main() {
             sharing::share_clip,
             sharing::list_shares,
             sharing::copy_share,
-            sharing::revoke_share
+            sharing::revoke_share,
+            sharing::cancel_share
         ])
         .run(tauri::generate_context!())
         .expect("q-share failed to start");

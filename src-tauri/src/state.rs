@@ -34,6 +34,8 @@ pub struct AppState {
     pub server_error: Mutex<Option<String>>,
     /// H.264 encoder found by the "auto" test encode, detected once.
     pub encoder: tokio::sync::OnceCell<qshare_core::media::discord::Encoder>,
+    /// The Discord copy being made, so it can be cancelled.
+    pub copy_job: Mutex<Option<(tokio::task::AbortHandle, PathBuf)>>,
 }
 
 impl AppState {
@@ -111,6 +113,7 @@ impl AppState {
                 client: Mutex::new(None),
                 server_error: Mutex::new(None),
                 encoder: tokio::sync::OnceCell::new(),
+                copy_job: Mutex::new(None),
             },
             rescan_rx,
         ))

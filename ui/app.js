@@ -479,19 +479,72 @@ function fmtExpiry(s) {
   return `Expires in ${hours} hour${hours === 1 ? "" : "s"}`;
 }
 
+// ---------- share progress panel ----------
+
+const job = { id: null, started: 0, copyStarted: 0 };
+
+function fmtLeft(sec) {
+  if (!isFinite(sec) || sec < 0) return "";
+  sec = Math.round(sec);
+  if (sec < 60) return `about ${Math.max(1, sec)} s left`;
+  return `about ${Math.floor(sec / 60)} min ${sec % 60} s left`;
+}
+
+function showJob(r) {
+  job.id = r.id;
+  job.started = performance.now();
+  job.copyStarted = 0;
+  $("job").hidden = false;
+  $("job-title").textContent = `Sharing ${r.name}`;
+  $("job-bar").classList.add("indeterminate");
+  $("job-fill").style.width = "";
+  $("job-sub").textContent = "Creating the link…";
+  $("job-cancel").hidden = true;
+}
+
+function updateJob(percent, stage) {
+  if (job.id == null) return;
+  const r = rows.get(job.id);
+  const now = performance.now();
+  if (!job.copyStarted) job.copyStarted = now;
+  $("job-title").textContent = `${stage === "re-encode" ? "Re-encoding" : "Making fast start copy of"} ${r ? r.name : "clip"}`;
+  $("job-bar").classList.remove("indeterminate");
+  $("job-fill").style.width = `${percent}%`;
+  const elapsed = (now - job.copyStarted) / 1000;
+  const left = percent >= 3 ? fmtLeft((elapsed * (100 - percent)) / percent) : "estimating time left";
+  $("job-sub").textContent = `${percent}% · ${left} · the link is copied when it is ready`;
+  $("job-cancel").hidden = false;
+}
+
+function hideJob() {
+  job.id = null;
+  $("job").hidden = true;
+}
+
+$("job-cancel").addEventListener("click", () => {
+  $("job-sub").textContent = "Cancelling…";
+  invoke("cancel_share").catch(() => {});
+});
+
 async function shareClip(id) {
   const r = rows.get(id);
-  if (!r || sharing) return;
+  if (!r) return;
+  if (sharing) {
+    flash("Wait for the current share to finish, or cancel it.");
+    return;
+  }
   sharing = true;
-  flash(`Sharing ${r.name}…`, 20000);
+  showJob(r);
   try {
     const res = await invoke("share_clip", { id });
     const msg = `${res.reused ? "Link copied (already shared)" : "Link copied"} · ${fmtExpiry(res)}`;
-    flash(res.warning ? `${msg}. Note: ${res.warning}` : msg, res.warning ? 8000 : 3500);
+    flash(res.warning ? `${msg}. Note: ${res.warning}` : msg, res.warning ? 8000 : 4000);
   } catch (e) {
-    showError(e);
+    if (String(e) === "cancelled") flash("Share cancelled; nothing was copied.");
+    else showError(e);
   } finally {
     sharing = false;
+    hideJob();
   }
 }
 
@@ -1086,8 +1139,7 @@ async function mainWindow() {
   await listen("shares", () => loadShares());
   await listen("share-progress", (e) => {
     const { id, percent, stage } = e.payload;
-    const r = rows.get(id);
-    flash(`Making Discord copy (${stage}) of ${r ? r.name : "clip"}: ${percent}%`, 60000);
+    if (id === job.id) updateJob(percent, stage);
   });
   await listen("server", (e) => {
     // Startup check of File Browser (version, login, permissions).

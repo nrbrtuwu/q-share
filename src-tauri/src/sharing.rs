@@ -148,17 +148,49 @@ async fn discord_copy(app: &AppHandle, row: &ClipRow, folder: &ClipFolder) -> Re
     let stage = if settings.mode == CopyMode::Reencode { "re-encode" } else { "fast start" };
     let args = discord::build_args(&job);
     let (id, app2) = (row.id, app.clone());
-    let mut last = u32::MAX;
-    discord::make_copy(&tools.ffmpeg, &args, row.duration.unwrap_or(0.0), &out, move |f| {
-        let percent = (f * 100.0) as u32;
-        if percent != last {
-            last = percent;
-            let _ = app2.emit("share-progress", ShareProgress { id, percent, stage });
+    let _ = app.emit("share-progress", ShareProgress { id, percent: 0, stage });
+    let (ffmpeg, duration, target) = (tools.ffmpeg.clone(), row.duration.unwrap_or(0.0), out.clone());
+    // Run in its own task so Cancel can stop it (ffmpeg is killed with it).
+    let task = tokio::spawn(async move {
+        let mut last = u32::MAX;
+        discord::make_copy(&ffmpeg, &args, duration, &target, move |f| {
+            let percent = (f * 100.0) as u32;
+            if percent != last {
+                last = percent;
+                let _ = app2.emit("share-progress", ShareProgress { id, percent, stage });
+            }
+        })
+        .await
+    });
+    let mut part = out.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    *state.copy_job.lock().unwrap() = Some((task.abort_handle(), part.clone()));
+    let result = task.await;
+    *state.copy_job.lock().unwrap() = None;
+    match result {
+        Ok(Ok(())) => Ok(out),
+        Ok(Err(e)) => Err(format!("Making the Discord copy failed: {e}")),
+        Err(_) => {
+            let _ = tokio::fs::remove_file(&part).await;
+            Err(CANCELLED.into())
         }
-    })
-    .await
-    .map_err(|e| format!("Making the Discord copy failed: {e}"))?;
-    Ok(out)
+    }
+}
+
+/// Error text when the user cancelled a share.
+pub const CANCELLED: &str = "cancelled";
+
+/// Stop the Discord copy being made (Cancel in the progress panel).
+#[tauri::command]
+pub async fn cancel_share(app: AppHandle) {
+    let job = app.state::<AppState>().copy_job.lock().unwrap().take();
+    if let Some((handle, part)) = job {
+        handle.abort();
+        // Give ffmpeg a moment to exit, then remove the half-written file.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let _ = tokio::fs::remove_file(&part).await;
+    }
 }
 
 /// Share a clip and copy its link. Returns the existing link while it is valid.

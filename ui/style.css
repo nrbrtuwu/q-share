@@ -427,6 +427,41 @@ body.fullscreen.idle { cursor: none; }
 .share-row.expired .title { color: var(--text-2); }
 .share-row .cmd.danger.confirm { background: #c42b1c; color: #ffffff; }
 
+/* ---------- share progress panel ---------- */
+
+.job {
+  position: fixed;
+  z-index: 6;
+  left: 60px;
+  bottom: 12px;
+  width: 380px;
+  max-width: calc(100% - 72px);
+  padding: 10px 12px 12px;
+  background: var(--menu-bg);
+  border: 1px solid var(--menu-stroke);
+  border-radius: 8px;
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14);
+}
+.job-head { display: flex; align-items: center; gap: 8px; }
+.job-title { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.job-head .cmd { height: 28px; }
+.job-sub { margin-top: 6px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* Windows 11 progress bar: thin track, accent fill. */
+.bar {
+  position: relative;
+  height: 4px;
+  margin-top: 8px;
+  border-radius: 2px;
+  background: var(--stroke-strong);
+  overflow: hidden;
+}
+.bar-fill { height: 100%; width: 0; border-radius: 2px; background: var(--accent); }
+.bar.indeterminate .bar-fill { position: absolute; width: 30%; animation: bar-slide 1.4s ease-in-out infinite; }
+@keyframes bar-slide { from { left: -30%; } to { left: 100%; } }
+/* A note shown during a share sits above the panel. */
+.job:not([hidden]) + .note { bottom: 108px; }
+
 /* ---------- context menu ---------- */
 
 .menu {
