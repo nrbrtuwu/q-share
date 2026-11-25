@@ -196,6 +196,19 @@ pub struct CopyJob<'a> {
     pub video_codec: Option<&'a str>,
     pub height: u32,
     pub fps: Option<f64>,
+    /// Bitrate of the original file (bit/s), if known.
+    pub source_bitrate: Option<u64>,
+}
+
+/// Video bitrate for a re-encode: the user's setting, but never more than
+/// twice the original's (H.264 needs about twice what AV1/HEVC need), so a
+/// small clip does not become a much larger copy.
+pub fn target_bitrate(setting_kbps: u32, source_bitrate: Option<u64>) -> u64 {
+    let wanted = setting_kbps.max(500) as u64 * 1000;
+    match source_bitrate {
+        Some(src) if src > 0 => wanted.min((src * 2).max(1_000_000)),
+        _ => wanted,
+    }
 }
 
 /// File name for a copy: changes whenever the clip or the settings change.
@@ -267,7 +280,7 @@ pub fn build_args(job: &CopyJob<'_>) -> Vec<String> {
                 a.extend(["-vf".into(), filters.join(",")]);
             }
             let gop = (fps * 2.0).round() as u32;
-            a.extend(job.encoder.video_args(s.preset, s.video_bitrate_kbps.max(500) as u64 * 1000, gop));
+            a.extend(job.encoder.video_args(s.preset, target_bitrate(s.video_bitrate_kbps, job.source_bitrate), gop));
         }
         _ => {
             a.extend(["-c:v".into(), "copy".into()]);
@@ -345,7 +358,17 @@ mod tests {
             video_codec: Some("av1"),
             height: 1080,
             fps: Some(60.0),
+            source_bitrate: Some(23_000_000),
         }
+    }
+
+    #[test]
+    fn caps_bitrate_at_twice_the_source() {
+        assert_eq!(target_bitrate(8000, Some(23_000_000)), 8_000_000);
+        assert_eq!(target_bitrate(4000, Some(470_000)), 1_000_000);
+        assert_eq!(target_bitrate(4000, Some(1_500_000)), 3_000_000);
+        assert_eq!(target_bitrate(4000, None), 4_000_000);
+        assert_eq!(target_bitrate(100, None), 500_000);
     }
 
     fn joined(a: &[String]) -> String {

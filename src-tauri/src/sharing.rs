@@ -137,6 +137,7 @@ async fn discord_copy(app: &AppHandle, row: &ClipRow, folder: &ClipFolder) -> Re
         video_codec: row.video_codec.as_deref(),
         height: row.height.unwrap_or(0) as u32,
         fps: row.fps,
+        source_bitrate: row.bit_rate.map(|b| b as u64),
     };
     let dir = folder.windows_path.join(COPY_DIR);
     tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
