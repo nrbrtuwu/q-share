@@ -17,6 +17,8 @@ pub struct Settings {
     pub tools: ToolSettings,
     pub ui: UiSettings,
     pub playback: PlaybackSettings,
+    /// Optional copy made for Discord when sharing (off by default).
+    pub discord_copy: crate::media::discord::DiscordCopySettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

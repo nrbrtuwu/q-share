@@ -73,6 +73,8 @@ pub struct ShareEntry {
     pub expire: i64,
     /// Unix seconds.
     pub created: i64,
+    /// Discord copy that was shared instead of the original, if any.
+    pub copy_path: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -187,6 +189,11 @@ impl Db {
             )
             .map_err(db_err)?;
             conn.pragma_update(None, "user_version", 3).map_err(db_err)?;
+        }
+        if version < 4 {
+            // v4: Discord copies, deleted when their link expires.
+            conn.execute("ALTER TABLE shares ADD COLUMN copy_path TEXT", []).map_err(db_err)?;
+            conn.pragma_update(None, "user_version", 4).map_err(db_err)?;
         }
         Ok(Db { conn })
     }
@@ -341,10 +348,10 @@ impl Db {
     pub fn upsert_share(&self, s: &ShareEntry) -> Result<()> {
         self.conn
             .execute(
-                "INSERT INTO shares (hash, clip_path, clip_name, title, url, expire, created)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(hash) DO UPDATE SET clip_path = ?2, clip_name = ?3, title = ?4, url = ?5, expire = ?6",
-                params![s.hash, s.clip_path, s.clip_name, s.title, s.url, s.expire, s.created],
+                "INSERT INTO shares (hash, clip_path, clip_name, title, url, expire, created, copy_path)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT(hash) DO UPDATE SET clip_path = ?2, clip_name = ?3, title = ?4, url = ?5, expire = ?6, copy_path = ?8",
+                params![s.hash, s.clip_path, s.clip_name, s.title, s.url, s.expire, s.created, s.copy_path],
             )
             .map_err(db_err)?;
         Ok(())
@@ -354,7 +361,7 @@ impl Db {
     pub fn shares(&self) -> Result<Vec<ShareEntry>> {
         let mut st = self
             .conn
-            .prepare("SELECT hash, clip_path, clip_name, title, url, expire, created FROM shares ORDER BY created DESC")
+            .prepare("SELECT hash, clip_path, clip_name, title, url, expire, created, copy_path FROM shares ORDER BY created DESC")
             .map_err(db_err)?;
         let rows = st
             .query_map([], |r| {
@@ -366,6 +373,7 @@ impl Db {
                     url: r.get(4)?,
                     expire: r.get(5)?,
                     created: r.get(6)?,
+                    copy_path: r.get(7)?,
                 })
             })
             .map_err(db_err)?;
@@ -374,6 +382,26 @@ impl Db {
 
     pub fn share(&self, hash: &str) -> Result<Option<ShareEntry>> {
         Ok(self.shares()?.into_iter().find(|s| s.hash == hash))
+    }
+
+    /// Shares whose link has expired but whose Discord copy still exists.
+    pub fn expired_copies(&self, now_unix: i64) -> Result<Vec<ShareEntry>> {
+        Ok(self
+            .shares()?
+            .into_iter()
+            .filter(|s| s.copy_path.is_some() && s.expire != 0 && s.expire <= now_unix)
+            .collect())
+    }
+
+    /// The copy of this share was deleted.
+    pub fn clear_copy(&self, hash: &str) -> Result<()> {
+        self.conn.execute("UPDATE shares SET copy_path = NULL WHERE hash = ?1", [hash]).map_err(db_err)?;
+        Ok(())
+    }
+
+    /// Copy files some share still points at (to spare them from cleanup).
+    pub fn copies_in_use(&self) -> Result<Vec<String>> {
+        Ok(self.shares()?.into_iter().filter_map(|s| s.copy_path).collect())
     }
 
     pub fn delete_share(&self, hash: &str) -> Result<()> {
@@ -501,6 +529,7 @@ mod tests {
             url: "https://x/api/public/dl/h1/clip.mp4?inline=true".into(),
             expire: 100,
             created: 10,
+            copy_path: None,
         };
         db.upsert_share(&e).unwrap();
         e.expire = 200;
@@ -512,6 +541,32 @@ mod tests {
         db.delete_share("h1").unwrap();
         assert_eq!(db.shares().unwrap().len(), 1);
         assert!(db.share("h1").unwrap().is_none());
+    }
+
+    #[test]
+    fn finds_expired_copies() {
+        let db = Db::open_in_memory().unwrap();
+        let base = ShareEntry {
+            hash: "a".into(),
+            clip_path: "c".into(),
+            clip_name: "c".into(),
+            title: "t".into(),
+            url: "u".into(),
+            expire: 100,
+            created: 1,
+            copy_path: Some(r"Y:\C\.q-share.mp4".into()),
+        };
+        db.upsert_share(&base).unwrap();
+        db.upsert_share(&ShareEntry { hash: "b".into(), expire: 0, copy_path: Some("keep-forever".into()), ..base.clone() }).unwrap();
+        db.upsert_share(&ShareEntry { hash: "c".into(), expire: 500, copy_path: Some("still-valid".into()), ..base.clone() }).unwrap();
+        db.upsert_share(&ShareEntry { hash: "d".into(), expire: 50, copy_path: None, ..base.clone() }).unwrap();
+        let expired: Vec<String> = db.expired_copies(200).unwrap().into_iter().map(|s| s.hash).collect();
+        assert_eq!(expired, vec!["a"]);
+        db.clear_copy("a").unwrap();
+        assert!(db.expired_copies(200).unwrap().is_empty());
+        let mut used = db.copies_in_use().unwrap();
+        used.sort();
+        assert_eq!(used, vec!["keep-forever", "still-valid"]);
     }
 
     #[test]

@@ -32,6 +32,7 @@ fn main() {
             library::start(app.handle().clone(), rescan_rx);
             prober::start(app.handle().clone());
             sharing::startup_check(app.handle().clone());
+            sharing::start_cleanup(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -49,6 +50,7 @@ fn main() {
             settings::test_connection,
             settings::detect_folder,
             settings::save_settings,
+            settings::test_encoders,
             sharing::share_clip,
             sharing::list_shares,
             sharing::copy_share,

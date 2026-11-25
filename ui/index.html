@@ -136,6 +136,62 @@
           </select></label>
       </div>
 
+      <h2>Discord copy</h2>
+      <div class="group">
+        <label class="field"><span>When sharing</span>
+          <select name="copy_mode">
+            <option value="off">Share the original clip</option>
+            <option value="faststart">Fast start copy (lossless, loads faster in Discord)</option>
+            <option value="reencode">Re-encoded copy (H.264, settings below)</option>
+          </select>
+          <small>Copies go to a hidden .q-share folder in the clip folder and are deleted when the link expires or is revoked. Both copies mix the audio tracks checked under Playback.</small></label>
+        <div id="reencode-fields" class="subfields">
+          <label class="field"><span>Encoder</span>
+            <select name="copy_encoder">
+              <option value="auto">Auto (first one that works on this PC)</option>
+              <option value="h264_nvenc">NVIDIA (h264_nvenc)</option>
+              <option value="h264_amf">AMD (h264_amf)</option>
+              <option value="h264_qsv">Intel (h264_qsv)</option>
+              <option value="h264_mf">Windows Media Foundation (h264_mf)</option>
+              <option value="libx264">Software (libx264)</option>
+            </select></label>
+          <div class="actions">
+            <button id="btn-encoders" type="button">Test encoders</button>
+            <span id="encoders-result" class="result"></span>
+          </div>
+          <label class="field"><span>Quality preset</span>
+            <select name="copy_preset">
+              <option value="fast">Fast</option>
+              <option value="balanced">Balanced</option>
+              <option value="quality">Best quality</option>
+            </select></label>
+          <label class="field"><span>Video bitrate (kbit/s)</span>
+            <input name="copy_video_kbps" type="number" min="500" max="50000" step="500"></label>
+          <label class="field"><span>Max resolution</span>
+            <select name="copy_max_height">
+              <option value="0">Original</option>
+              <option value="1440">1440p</option>
+              <option value="1080">1080p</option>
+              <option value="720">720p</option>
+              <option value="480">480p</option>
+            </select></label>
+          <label class="field"><span>Max frame rate</span>
+            <select name="copy_max_fps">
+              <option value="0">Original</option>
+              <option value="60">60 fps</option>
+              <option value="30">30 fps</option>
+            </select></label>
+        </div>
+        <label class="field" id="audio-kbps-field"><span>Audio bitrate (kbit/s)</span>
+          <select name="copy_audio_kbps">
+            <option value="128">128</option>
+            <option value="160">160</option>
+            <option value="192">192</option>
+            <option value="256">256</option>
+            <option value="320">320</option>
+          </select></label>
+      </div>
+
       <h2>Playback</h2>
       <div class="group">
         <span>Audio tracks to play</span>

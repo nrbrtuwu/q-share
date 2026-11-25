@@ -55,6 +55,12 @@ pub fn is_valid(share: &ShareLink, now_unix: i64) -> bool {
     share.expire == 0 || share.expire > now_unix + 60
 }
 
+/// Title for a clip: game (subfolder) and modified time.
+pub fn title_for(folder: &ClipFolder, clip: &Path) -> Result<String> {
+    let modified: DateTime<Local> = std::fs::metadata(clip)?.modified()?.into();
+    Ok(clip_title(game_name(&folder.windows_path, clip).as_deref(), modified))
+}
+
 /// Share one clip. Returns the existing link if the clip already has a valid share.
 pub async fn share_clip(
     server: &dyn FileServer,
@@ -63,11 +69,23 @@ pub async fn share_clip(
     expiry: Expiry,
     now_unix: i64,
 ) -> Result<SharedClip> {
+    let title = title_for(folder, clip)?;
+    share_file(server, folder, clip, title, expiry, now_unix).await
+}
+
+/// Share any file inside the clip folder (the clip or its Discord copy)
+/// under the given title. Reuses a valid existing share of that file.
+pub async fn share_file(
+    server: &dyn FileServer,
+    folder: &ClipFolder,
+    file: &Path,
+    title: String,
+    expiry: Expiry,
+    now_unix: i64,
+) -> Result<SharedClip> {
     let mapping = FolderMapping::new(&folder.windows_path, &folder.server_path)?;
-    let server_path = mapping.to_server(clip)?;
-    let name = url_file_name(clip);
-    let modified: DateTime<Local> = std::fs::metadata(clip)?.modified()?.into();
-    let title = clip_title(game_name(&folder.windows_path, clip).as_deref(), modified);
+    let server_path = mapping.to_server(file)?;
+    let name = url_file_name(file);
 
     let existing = server.list_shares(&server_path).await?;
     if let Some(s) = existing.into_iter().filter(|s| is_valid(s, now_unix)).max_by_key(|s| {

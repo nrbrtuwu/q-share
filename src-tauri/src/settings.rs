@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use qshare_core::config::{self, ClipFolder, FolderMode, LinkFormat, Settings};
 use qshare_core::mapping::{detect_server_root, normalize_server_path};
+use qshare_core::media::discord::{self, DiscordCopySettings, Encoder};
 use qshare_core::server::filebrowser::FileBrowserClient;
 use qshare_core::server::FileServer;
 use qshare_core::urls::BaseUrl;
@@ -35,6 +36,20 @@ pub struct SettingsForm {
     /// Audio tracks to play, 1-based.
     #[serde(default)]
     audio_tracks: Vec<u32>,
+    /// Discord copy: "off", "faststart" or "reencode", and encoder settings.
+    #[serde(default)]
+    discord_copy: DiscordCopySettings,
+}
+
+/// Which H.264 encoders work on this PC (one short test encode each).
+#[tauri::command]
+pub async fn test_encoders(state: State<'_, AppState>) -> Result<Vec<(String, bool)>, String> {
+    let tools = state.tools.clone()?;
+    let mut out = Vec::new();
+    for e in Encoder::AUTO_ORDER {
+        out.push((e.ffmpeg_name().to_string(), discord::test_encoder(&tools.ffmpeg, e).await));
+    }
+    Ok(out)
 }
 
 fn path_text(p: &Option<PathBuf>) -> String {
@@ -67,6 +82,7 @@ pub fn get_settings(state: State<'_, AppState>) -> SettingsForm {
         ffmpeg: path_text(&s.tools.ffmpeg),
         ffprobe: path_text(&s.tools.ffprobe),
         audio_tracks: s.playback.audio_tracks.clone(),
+        discord_copy: s.discord_copy.clone(),
     }
 }
 
@@ -164,6 +180,20 @@ pub async fn save_settings(app: AppHandle, state: State<'_, AppState>, form: Set
     tracks.sort_unstable();
     tracks.dedup();
     s.playback.audio_tracks = tracks;
+
+    let mut dc = form.discord_copy.clone();
+    if dc.encoder != "auto" && Encoder::from_name(&dc.encoder).is_none() {
+        dc.encoder = "auto".into();
+    }
+    dc.video_bitrate_kbps = dc.video_bitrate_kbps.clamp(500, 50_000);
+    dc.audio_bitrate_kbps = dc.audio_bitrate_kbps.clamp(64, 320);
+    if ![0, 480, 720, 1080, 1440].contains(&dc.max_height) {
+        dc.max_height = 0;
+    }
+    if ![0, 30, 60].contains(&dc.max_fps) {
+        dc.max_fps = 0;
+    }
+    s.discord_copy = dc;
     let opt = |t: &str| if t.trim().is_empty() { None } else { Some(PathBuf::from(t.trim())) };
     s.tools.ffmpeg = opt(&form.ffmpeg);
     s.tools.ffprobe = opt(&form.ffprobe);
@@ -177,5 +207,7 @@ pub async fn save_settings(app: AppHandle, state: State<'_, AppState>, form: Set
 
     let path = config::default_path().map_err(|e| e.to_string())?;
     s.save(&path).map_err(|e| e.to_string())?;
-    app.restart();
+    crate::job::relaunch().map_err(|e| format!("Saved, but restarting failed: {e}. Start q-share again."))?;
+    app.exit(0);
+    Ok(())
 }

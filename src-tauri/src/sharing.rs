@@ -2,11 +2,13 @@
 //! keep a history, revoke. The File Browser client is created once and keeps
 //! its login token in memory.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use qshare_core::config::ClipFolder;
-use qshare_core::db::ShareEntry;
+use qshare_core::db::{ClipRow, ShareEntry};
+use qshare_core::media::discord::{self, CopyJob, CopyMode, Encoder};
 use qshare_core::server::filebrowser::FileBrowserClient;
 use qshare_core::server::FileServer;
 use qshare_core::share::{self, clipboard_text};
@@ -16,6 +18,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
+use crate::commands::ensure_probed;
 use crate::state::AppState;
 
 fn now_unix() -> i64 {
@@ -79,23 +82,105 @@ pub struct ShareResult {
 #[derive(Clone, Serialize)]
 struct SharesChanged {}
 
+#[derive(Clone, Serialize)]
+struct ShareProgress {
+    id: i64,
+    /// 0-100.
+    percent: u32,
+    /// "fast start" or "re-encode".
+    stage: &'static str,
+}
+
+/// Folder for Discord copies, inside the clip folder so File Browser can
+/// share them. The scanner skips folders starting with a dot.
+pub const COPY_DIR: &str = ".q-share";
+
+/// Make (or reuse) the Discord copy for a clip; returns its path.
+async fn discord_copy(app: &AppHandle, row: &ClipRow, folder: &ClipFolder) -> Result<PathBuf, String> {
+    let state = app.state::<AppState>();
+    let settings = state.settings.discord_copy.clone();
+    let tools = state.tools.clone()?;
+    let codecs: Vec<String> = row
+        .audio_codecs
+        .as_deref()
+        .unwrap_or("")
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    // Same audio tracks as the player (Settings > Playback).
+    let mut tracks: Vec<u32> = state
+        .settings
+        .playback
+        .audio_tracks
+        .iter()
+        .filter(|t| **t >= 1 && **t as usize <= codecs.len())
+        .map(|t| t - 1)
+        .collect();
+    tracks.sort_unstable();
+    tracks.dedup();
+    let encoder = if settings.mode == CopyMode::Reencode {
+        match Encoder::from_name(&settings.encoder) {
+            Some(e) => e,
+            None => *state.encoder.get_or_init(|| discord::detect_encoder(&tools.ffmpeg)).await,
+        }
+    } else {
+        Encoder::Libx264 // not used for fast start
+    };
+    let job = CopyJob {
+        input: Path::new(&row.path),
+        mode: settings.mode,
+        settings: &settings,
+        encoder,
+        audio_tracks: &tracks,
+        audio_codecs: &codecs,
+        video_codec: row.video_codec.as_deref(),
+        height: row.height.unwrap_or(0) as u32,
+        fps: row.fps,
+    };
+    let dir = folder.windows_path.join(COPY_DIR);
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+    let out = dir.join(discord::copy_name(row.id, row.mtime, &job));
+    if out.is_file() {
+        return Ok(out);
+    }
+    let stage = if settings.mode == CopyMode::Reencode { "re-encode" } else { "fast start" };
+    let args = discord::build_args(&job);
+    let (id, app2) = (row.id, app.clone());
+    let mut last = u32::MAX;
+    discord::make_copy(&tools.ffmpeg, &args, row.duration.unwrap_or(0.0), &out, move |f| {
+        let percent = (f * 100.0) as u32;
+        if percent != last {
+            last = percent;
+            let _ = app2.emit("share-progress", ShareProgress { id, percent, stage });
+        }
+    })
+    .await
+    .map_err(|e| format!("Making the Discord copy failed: {e}"))?;
+    Ok(out)
+}
+
 /// Share a clip and copy its link. Returns the existing link while it is valid.
+/// With Discord copy on, the copy is made (or reused) and shared instead.
 #[tauri::command]
 pub async fn share_clip(app: AppHandle, id: i64) -> Result<ShareResult, String> {
+    let row = ensure_probed(&app, id).await?;
     let state = app.state::<AppState>();
-    let row = state
-        .db
-        .lock()
-        .unwrap()
-        .get(id)
-        .map_err(|e| e.to_string())?
-        .ok_or("This clip is no longer in the folder.")?;
     let folder = folder_for(&state, &row.root)?;
     let c = client(&app)?;
-    let shared = share::share_clip(c.as_ref(), &folder, std::path::Path::new(&row.path), state.settings.share.expiry(), now_unix())
+    let clip = PathBuf::from(&row.path);
+    let title = share::title_for(&folder, &clip).map_err(|e| e.to_string())?;
+    let (file, copy_path) = if state.settings.discord_copy.mode == CopyMode::Off {
+        (clip.clone(), None)
+    } else {
+        let out = discord_copy(&app, &row, &folder).await?;
+        (out.clone(), Some(out.to_string_lossy().into_owned()))
+    };
+    let shared = share::share_file(c.as_ref(), &folder, &file, title, state.settings.share.expiry(), now_unix())
         .await
         .map_err(friendly)?;
 
+    let warning = if copy_path.is_none() { embed_warning(&row.name) } else { None };
     let entry = ShareEntry {
         hash: shared.share.hash.clone(),
         clip_path: row.path.clone(),
@@ -104,6 +189,7 @@ pub async fn share_clip(app: AppHandle, id: i64) -> Result<ShareResult, String> 
         url: shared.url.clone(),
         expire: shared.share.expire,
         created: now_unix(),
+        copy_path,
     };
     {
         let db = state.db.lock().unwrap();
@@ -120,7 +206,7 @@ pub async fn share_clip(app: AppHandle, id: i64) -> Result<ShareResult, String> 
         copied: text,
         reused: shared.reused,
         expire: shared.share.expire,
-        warning: embed_warning(&row.name),
+        warning,
     })
 }
 
@@ -149,7 +235,8 @@ pub fn copy_share(app: AppHandle, hash: String) -> Result<String, String> {
     Ok(text)
 }
 
-/// Delete the share on File Browser (the link stops working) and from the history.
+/// Delete the share on File Browser (the link stops working), its Discord
+/// copy, and the history entry.
 #[tauri::command]
 pub async fn revoke_share(app: AppHandle, hash: String) -> Result<(), String> {
     let c = client(&app)?;
@@ -157,9 +244,70 @@ pub async fn revoke_share(app: AppHandle, hash: String) -> Result<(), String> {
         Ok(()) | Err(Error::Http { status: 404, .. }) => {}
         Err(e) => return Err(e.to_string()),
     }
-    app.state::<AppState>().db.lock().unwrap().delete_share(&hash).map_err(|e| e.to_string())?;
+    let state = app.state::<AppState>();
+    let entry = state.db.lock().unwrap().share(&hash).map_err(|e| e.to_string())?;
+    state.db.lock().unwrap().delete_share(&hash).map_err(|e| e.to_string())?;
+    if let Some(copy) = entry.and_then(|e| e.copy_path) {
+        let still_used = state.db.lock().unwrap().copies_in_use().map(|u| u.contains(&copy)).unwrap_or(true);
+        if !still_used {
+            remove_copy(&copy).await?;
+        }
+    }
     let _ = app.emit("shares", SharesChanged {});
     Ok(())
+}
+
+async fn remove_copy(path: &str) -> Result<(), String> {
+    match tokio::fs::remove_file(path).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("Cannot delete the Discord copy {path}: {e}")),
+    }
+}
+
+/// Delete Discord copies whose link expired, and leftovers no share uses
+/// (older than two hours, so a copy being made is never touched).
+async fn cleanup_copies(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let expired = state.db.lock().unwrap().expired_copies(now_unix()).unwrap_or_default();
+    let mut changed = false;
+    for e in expired {
+        let Some(copy) = e.copy_path.clone() else { continue };
+        if remove_copy(&copy).await.is_ok() {
+            let _ = state.db.lock().unwrap().clear_copy(&e.hash);
+            changed = true;
+            // The share is expired anyway; remove it on the server too.
+            if let Ok(c) = client(app) {
+                let _ = c.delete_share(&e.hash).await;
+            }
+        }
+    }
+    let in_use = state.db.lock().unwrap().copies_in_use().unwrap_or_default();
+    let cutoff = SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+    for f in &state.settings.folders {
+        let dir = f.windows_path.join(COPY_DIR);
+        let Ok(mut rd) = tokio::fs::read_dir(&dir).await else { continue };
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            let path = entry.path().to_string_lossy().into_owned();
+            let old = entry.metadata().await.ok().and_then(|m| m.modified().ok()).map(|t| t < cutoff).unwrap_or(false);
+            if old && !in_use.contains(&path) {
+                let _ = tokio::fs::remove_file(&path).await;
+            }
+        }
+    }
+    if changed {
+        let _ = app.emit("shares", SharesChanged {});
+    }
+}
+
+/// Clean up copies now and every five minutes while the app runs.
+pub fn start_cleanup(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            cleanup_copies(&app).await;
+            tokio::time::sleep(std::time::Duration::from_secs(300)).await;
+        }
+    });
 }
 
 /// Check the server once at startup: version, login and permissions.

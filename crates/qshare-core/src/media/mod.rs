@@ -2,6 +2,7 @@
 //! Clips are shared as they are; nothing here touches the original files.
 
 pub mod audio;
+pub mod discord;
 pub mod keyframes;
 pub mod probe;
 pub mod thumb;

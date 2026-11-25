@@ -32,6 +32,8 @@ pub struct AppState {
     pub client: Mutex<Option<std::sync::Arc<qshare_core::server::filebrowser::FileBrowserClient>>>,
     /// Result of the startup server check, if it failed.
     pub server_error: Mutex<Option<String>>,
+    /// H.264 encoder found by the "auto" test encode, detected once.
+    pub encoder: tokio::sync::OnceCell<qshare_core::media::discord::Encoder>,
 }
 
 impl AppState {
@@ -108,6 +110,7 @@ impl AppState {
                 mixer: Default::default(),
                 client: Mutex::new(None),
                 server_error: Mutex::new(None),
+                encoder: tokio::sync::OnceCell::new(),
             },
             rescan_rx,
         ))

@@ -588,8 +588,33 @@ function formData() {
     ffmpeg: f.ffmpeg.value.trim(),
     ffprobe: f.ffprobe.value.trim(),
     audio_tracks: [...document.querySelectorAll("#tracks input:checked")].map((c) => Number(c.value)),
+    discord_copy: {
+      mode: f.copy_mode.value,
+      encoder: f.copy_encoder.value,
+      preset: f.copy_preset.value,
+      video_bitrate_kbps: Number(f.copy_video_kbps.value) || 8000,
+      max_height: Number(f.copy_max_height.value),
+      max_fps: Number(f.copy_max_fps.value),
+      audio_bitrate_kbps: Number(f.copy_audio_kbps.value),
+    },
   };
 }
+
+// Show only the settings that apply to the chosen Discord copy mode.
+function syncCopyFields() {
+  const mode = form.elements.copy_mode.value;
+  $("reencode-fields").hidden = mode !== "reencode";
+  $("audio-kbps-field").hidden = mode === "off";
+}
+form.elements.copy_mode.addEventListener("change", syncCopyFields);
+
+$("btn-encoders").addEventListener("click", () =>
+  runAction("btn-encoders", "encoders-result", async () => {
+    const list = await invoke("test_encoders");
+    const ok = list.filter(([, works]) => works).map(([n]) => n);
+    return ok.length ? `Works on this PC: ${ok.join(", ")}` : "No H.264 encoder works; check ffmpeg.";
+  })
+);
 
 // Track 1-8 checkboxes in Settings > Playback.
 $("tracks").innerHTML = [1, 2, 3, 4, 5, 6, 7, 8]
@@ -608,6 +633,16 @@ async function loadSettings() {
     f.link_format.value = s.link_format;
     f.thumbnails.checked = s.thumbnails;
     for (const c of document.querySelectorAll("#tracks input")) c.checked = (s.audio_tracks || []).includes(Number(c.value));
+    const dc = s.discord_copy || {};
+    f.copy_mode.value = dc.mode || "off";
+    f.copy_encoder.value = dc.encoder || "auto";
+    f.copy_preset.value = dc.preset || "balanced";
+    f.copy_video_kbps.value = String(dc.video_bitrate_kbps || 8000);
+    f.copy_max_height.value = String(dc.max_height || 0);
+    f.copy_max_fps.value = String(dc.max_fps || 0);
+    f.copy_audio_kbps.value = String(dc.audio_bitrate_kbps || 160);
+    $("encoders-result").textContent = "";
+    syncCopyFields();
   } catch (e) {
     $("save-result").textContent = errorText(e);
   }
@@ -1049,6 +1084,11 @@ async function mainWindow() {
     scheduleRebuild();
   });
   await listen("shares", () => loadShares());
+  await listen("share-progress", (e) => {
+    const { id, percent, stage } = e.payload;
+    const r = rows.get(id);
+    flash(`Making Discord copy (${stage}) of ${r ? r.name : "clip"}: ${percent}%`, 60000);
+  });
   await listen("server", (e) => {
     // Startup check of File Browser (version, login, permissions).
     serverError = e.payload || null;
