@@ -3,7 +3,21 @@
 Windows app (x64 and ARM64) that lists game clips, plays them, and turns any clip into a
 Discord link with an inline video player. Files stay on your File Browser server.
 
-Status: **step 2**: scanner, cache and clip table.
+## Install
+
+Download `q-share_<version>_x64-setup.exe` from
+[Releases](https://github.com/nrbrtuwu/q-share/releases) and run it. It installs for the
+current user. The installer is not signed, so SmartScreen may ask: **More info → Run anyway**.
+Needs ffmpeg and ffprobe on PATH (or set in Settings).
+
+## Build the installer
+
+```powershell
+npx --yes @tauri-apps/cli@2 build --target x86_64-pc-windows-msvc --bundles nsis
+```
+
+Output: `target\x86_64-pc-windows-msvc\release\bundle\nsis\q-share_<version>_x64-setup.exe`.
+For ARM64 use `--target aarch64-pc-windows-msvc`.
 
 ## How sharing works
 
