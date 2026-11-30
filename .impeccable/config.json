@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "ui/style.css"
+        ],
+        "createdAt": "2026-11-30T10:03:29.434Z",
+        "reason": "Claude: .railbtn.sel::before is the Windows 11 NavigationView selection pill on the icon rail; the user chose the Windows 11 Explorer look on 2026-11-24"
+      }
+    ]
+  }
+}
